@@ -59,7 +59,7 @@ export interface FileDiskSpec extends SpecCommon {
 	readOnly?: boolean;
 	/** Writes go to an in-memory overlay and are lost at exit (the CLI's --snapshot). */
 	snapshot?: boolean;
-	/** With readOnly, as a distro image: its SHA-256 (hex), the stamp a snapshot records (distro.ts). */
+	/** As the distro image (CreateKernelOptions.distro): its SHA-256 (hex), the stamp a snapshot records (distro.ts); other disks ignore it. */
 	sha256?: string;
 }
 
@@ -77,7 +77,7 @@ export interface HttpDiskSpec extends SpecCommon {
 	prefetch?: number | false;
 	/** Check every range against the image's size only, not its ETag or Last-Modified (HttpBaseOptions.ignoreValidator): for hosts whose edge nodes disagree on them, such as GitHub Pages. */
 	ignoreValidator?: boolean;
-	/** With readOnly, as a distro image: its SHA-256 (hex), the stamp a snapshot records (distro.ts). */
+	/** As the distro image (CreateKernelOptions.distro): its SHA-256 (hex), the stamp a snapshot records (distro.ts); other disks ignore it. */
 	sha256?: string;
 }
 
