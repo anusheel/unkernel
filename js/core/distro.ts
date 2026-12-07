@@ -18,7 +18,8 @@
 // gives it instead of that stamp, so the snapshot restores with the same
 // image from another place (a file in Node, a URL on another host). The
 // hash is the caller's word, as an ETag is the server's; an HTTP image is
-// still held to the ETag it first had (HttpBase strict).
+// still held to the ETag it first had (HttpBase strict; by its size only
+// with ignoreValidator).
 //
 // The distro header: guest/lib/image.sh writes one into the first 1024
 // bytes of an erofs image, which erofs (and ext4) leave unused (the
