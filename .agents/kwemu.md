@@ -433,8 +433,14 @@ more freed modules are uncollected (`RETAINED_NUDGE`), it allocates and
 detaches an ArrayBuffer on every compile (not on a free, which is outside
 the compile window). The nudge starts at 64 MiB, doubles up to 4 GiB
 whenever nudges have seen no collection for 250 ms, and halves when an
-allocation fails. At 2048 uncollected (`RETAINED_LIMIT`) it refuses
-compiles, and kwemu interprets those blocks. Measured 2026-11-13: a
+allocation fails. In SpiderMonkey (Firefox's user agent) the nudge is not
+detached: its collection runs at the next tenured allocation, which
+`transfer(0)` makes before it detaches, and would keep the nudge and set
+the next threshold to 1.5 times memory plus nudge, so that after two such
+collections even 4 GiB nudges led to none; undetached ones add up to the
+threshold and are garbage at the collection. At 2048 uncollected
+(`RETAINED_LIMIT`) it refuses compiles, and kwemu interprets those
+blocks. Measured 2026-11-13: a
 14,000-module WebKit session stays at most ~620 uncollected with no
 refusals but grows by about 50 MiB (unexplained); Chromium stays below
 700. Counters: `collected`, `retained`, `maxRetained`, `gcNudges`,
