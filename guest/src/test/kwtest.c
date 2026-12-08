@@ -1444,7 +1444,8 @@ static void fp_checks(char *self)
 		char *av[] = { self, "fpstate", NULL };
 
 		__asm__ volatile("msr fpcr, %0\n\tmsr fpsr, %1" : : "r"(dirty_cr), "r"(dirty_sr));
-		execv(self, av);
+		/* execvp: from a shell, argv[0] is the command as typed ("kwtest"). */
+		execvp(self, av);
 		_exit(99);
 	}
 	__asm__ volatile("msr fpcr, %0\n\tmsr fpsr, xzr" : : "r"(old));
@@ -1453,7 +1454,8 @@ static void fp_checks(char *self)
 	CHECK(WIFEXITED(st_fork) && !WEXITSTATUS(st_fork) && WIFEXITED(st_exec) && !WEXITSTATUS(st_exec),
 	      "fp: fork keeps FPCR and FPSR (%s), exec clears them (%s)",
 	      WIFEXITED(st_fork) && !WEXITSTATUS(st_fork) ? "ok" : "BAD",
-	      WIFEXITED(st_exec) && !WEXITSTATUS(st_exec) ? "ok" : "BAD");
+	      WIFEXITED(st_exec) && !WEXITSTATUS(st_exec) ? "ok" :
+	      WIFEXITED(st_exec) && WEXITSTATUS(st_exec) == 99 ? "exec failed" : "BAD");
 }
 
 /*
