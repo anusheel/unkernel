@@ -5365,9 +5365,9 @@ static long cpu_list_count(const char *path)
 
 /*
  * The kernel brings the other CPUs up after boot, the first time CPU 0
- * idles for 20 ms (arch/wasm/kernel/smp.c), and kwtest as rdinit keeps it
- * busy: without this wait every SMP check below would see one CPU and be
- * skipped. Sleep (CPU 0 idle) until the tasks' CPUs (the affinity mask,
+ * idles for 20 ms or a second after init starts (arch/wasm/kernel/smp.c),
+ * and kwtest as rdinit keeps it busy: without this wait the first SMP
+ * checks below would see one CPU and be skipped. Sleep (CPU 0 idle) until the tasks' CPUs (the affinity mask,
  * which sysconf() counts) are all the present ones. Not with nosmp or
  * maxcpus=, which can keep CPUs offline (kwtty's wait_cpus() has the same
  * rule, and also knows that maxcpus=NR_CPUS means no limit).
