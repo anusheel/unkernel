@@ -2442,6 +2442,26 @@ console.log(stdout.trim());
 		await assert.rejects(boot(t, { restore: snap, log: () => {} }), /snapshot: the snapshot has no vsock device, but this machine is given one/);
 	});
 
+	test("snapshot() asked for as soon as createKernel() resolves, while the kernel boots, settles; the guest and its restore boot on", async (t) => {
+		const vm = await boot(t, { vsock: false, log: () => {} });
+		const a = screen(vm);
+		// The kernel took the request before its snapshot handler existed and never parked.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const snap = await Promise.race([vm.snapshot(), new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error("snapshot() during boot did not settle in 30 s")), 30000);
+		})]).finally(() => clearTimeout(timer));
+		await a.waitFor(PROMPT);
+		vm.write("echo booted-$((6*7))\n");
+		await a.waitFor(/booted-42/);
+		await vm.stop({ reason: "snapshot taken" });
+
+		const vm2 = await boot(t, { vsock: false, restore: sdk.decodeSnapshot(sdk.encodeSnapshot(snap)), log: () => {} });
+		const b = screen(vm2);
+		await b.waitFor(PROMPT);
+		vm2.write("echo restored-$((6*7))\n");
+		await b.waitFor(/restored-42/);
+	});
+
 	test("snapshot() leaves out the free pages: after a memory-heavy workload the file stays small, and tmpfs and a running process survive", async (t) => {
 		const vm = await boot(t, { vsock: false, log: () => {} });
 		assert.ok(vm instanceof sdk.KernelInstance);

@@ -241,7 +241,7 @@ Signed-off-by: Pooya Parsa <pooya@pi0.io>
  arch/wasm/kernel/cpu.c                   |  196 ++++
  arch/wasm/kernel/entry.S                 |  174 +++
  arch/wasm/kernel/head.S                  |   45 +
- arch/wasm/kernel/irq.c                   |  320 ++++++
+ arch/wasm/kernel/irq.c                   |  337 ++++++
  arch/wasm/kernel/irqflags.c              |   10 +
  arch/wasm/kernel/kwemu_stub.c            |   51 +
  arch/wasm/kernel/park.c                  | 1277 ++++++++++++++++++++++
@@ -273,7 +273,7 @@ Signed-off-by: Pooya Parsa <pooya@pi0.io>
  drivers/tty/hvc/Makefile                 |    1 +
  drivers/tty/hvc/hvc_wasm.c               |  174 +++
  scripts/Makefile.clang                   |    1 +
- 106 files changed, 10724 insertions(+)
+ 106 files changed, 10741 insertions(+)
  create mode 100644 arch/wasm/Kbuild
  create mode 100644 arch/wasm/Kconfig
  create mode 100644 arch/wasm/Kconfig.debug
@@ -5615,7 +5615,7 @@ diff --git a/arch/wasm/kernel/irq.c b/arch/wasm/kernel/irq.c
 new file mode 100644
 --- /dev/null
 +++ b/arch/wasm/kernel/irq.c
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,337 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Interrupts. There is no asynchronous delivery: pending "interrupts" (the
@@ -5703,10 +5703,27 @@ new file mode 100644
 +{
 +}
 +
++/*
++ * A host interrupt taken before its driver had a handler (a snapshot the
++ * host asked for while the kernel boots) is only marked pending in its
++ * irq_desc; request_irq() and enable_irq() then call this to raise it
++ * again, on CPU 0 where the host's bits are taken, so it is not lost.
++ */
++static int wasm_irq_retrigger(struct irq_data *data)
++{
++#ifdef CONFIG_SMP
++	kw_irq_raise(0, BIT(data->irq));
++#else
++	WRITE_ONCE(wasm_host_irqs, READ_ONCE(wasm_host_irqs) | BIT(data->irq));
++#endif
++	return 1;
++}
++
 +static struct irq_chip wasm_irq_chip = {
 +	.name		= "wasm",
 +	.irq_mask	= wasm_irq_noop,
 +	.irq_unmask	= wasm_irq_noop,
++	.irq_retrigger	= wasm_irq_retrigger,
 +	.flags		= IRQCHIP_SKIP_SET_WAKE,
 +};
 +

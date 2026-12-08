@@ -317,8 +317,11 @@ Node's `node:wasi`.
   CPU 0), bt = 14 (kwbt: packets received,
   room to send, a controller attached or detached; on SMP also another
   CPU's sends for CPU 0).
-  Bits without a handler are cleared and
-  ignored. SMP adds a word per CPU and IPI bits 24-27
+  A bit taken before its driver has a handler is cleared and marked
+  pending in its `irq_desc`; `request_irq()` (or `enable_irq()`) raises
+  it again on CPU 0 (`wasm_irq_retrigger()`, irq.c), so a snapshot asked
+  for while the kernel boots waits for kwparkd instead of being lost.
+  SMP adds a word per CPU and IPI bits 24-27
   (smp.md).
 - The timer is a one-shot deadline, checked against the host monotonic
   clock.
