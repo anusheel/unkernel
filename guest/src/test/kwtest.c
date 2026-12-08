@@ -5256,6 +5256,55 @@ static void jit_smp_checks(void)
 	js_smc_check();
 	mv_setaff(0, mv.all);
 }
+
+/* CPUs in a sysfs list such as "0-3" or "0,2-3"; 0 if it cannot be read. */
+static long cpu_list_count(const char *path)
+{
+	char list[256] = "";
+	long n = 0;
+
+	if (!read_line(path, "", 0, list, sizeof(list)))
+		return 0;
+	for (char *p = list; *p >= '0' && *p <= '9';) {
+		long a = strtol(p, &p, 10), b = a;
+
+		if (*p == '-')
+			b = strtol(p + 1, &p, 10);
+		n += b - a + 1;
+		if (*p != ',')
+			break;
+		p++;
+	}
+	return n;
+}
+
+/*
+ * The kernel brings the other CPUs up after boot, the first time CPU 0
+ * idles for 20 ms (arch/wasm/kernel/smp.c), and kwtest as rdinit keeps it
+ * busy: without this wait every SMP check below would see one CPU and be
+ * skipped. Sleep (CPU 0 idle) until the tasks' CPUs (the affinity mask,
+ * which sysconf() counts) are all the present ones. Not with nosmp or
+ * maxcpus=, which can keep CPUs offline (kwtty's wait_cpus() has the same
+ * rule, and also knows that maxcpus=NR_CPUS means no limit).
+ */
+static void wait_cpus(void)
+{
+	char cmdline[1024] = "", *t;
+	long present, online = 0, t0 = mv_now_ms();
+
+	read_line("/proc/cmdline", "", 0, cmdline, sizeof(cmdline));
+	for (t = strtok(cmdline, " \n"); t; t = strtok(NULL, " \n"))
+		if (!strncmp(t, "maxcpus=", 8) || !strcmp(t, "nosmp"))
+			return;
+	mkdir("/sys", 0555);
+	mount("sysfs", "/sys", "sysfs", 0, NULL); /* EBUSY when it is mounted */
+	present = cpu_list_count("/sys/devices/system/cpu/present");
+	if (present < 2)
+		return;
+	while ((online = sysconf(_SC_NPROCESSORS_ONLN)) < present && mv_now_ms() - t0 < 30000)
+		usleep(50 * 1000);
+	CHECK(online == present, "cpus: %ld of %ld present CPUs online after %ld ms", online, present, mv_now_ms() - t0);
+}
 #endif /* __aarch64__ */
 
 static void *hot_thread(void *arg)
@@ -5307,6 +5356,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "smp")) {
 		mkdir("/proc", 0555);
 		mount("proc", "/proc", "proc", 0, NULL);
+		wait_cpus();
 		uaccess_checks();
 		fb_checks();
 		smp_checks();
@@ -5327,6 +5377,7 @@ int main(int argc, char **argv)
 #ifdef __aarch64__
 	isa_checks();
 	isa_result_checks(argv[0]);
+	wait_cpus();
 #endif
 
 	/* brk/malloc and anonymous mmap */
