@@ -596,12 +596,17 @@ parts that are easy to get wrong.
   snapshot has `commit`) and posts `snapshot`. With `commit` the owner
   saves the mounts in `#commitHeld()`, while the kernel waits at its
   consistent point: the guest's side is quiet there, and the owner's is
-  unless a request is unanswered (`MountTable.snapshotBusy()`) or packets
-  it sent have not reached the kernel yet (the worker counts those it
-  delivered, `snapshot-held`'s `vsockIn`, against the owner's count);
+  unless a request is unanswered (`MountTable.snapshotBusy()`) or a packet
+  it sent on a mount's connection had not reached the kernel at the
+  snapshot point (`snapshot-held`'s `vsockIn`: the packets the kernel had
+  taken there, the worker's count less what its device still queues; the
+  owner keeps the ports of its latest 8192 packets to tell which
+  connections the others were on, and packets on other connections do
+  not count, since a restore resets those);
   either fails the commit, and the kernel goes on (a SnapshotCommitError,
   as a busy snapshot point inline). `test/api.test.ts` saves a held open
-  file and resumes it in a worker. The worker runs
+  file and resumes it in a worker, and commits while the owner streams to
+  a program's stdin. The worker runs
   `KernelInstance.snapshot()` and answers `snapshot-result` with the
   memory transferred (no second copy; shared from 2 GiB). Every `snapshot` is answered before
   `exit`: the exit waits for the snapshots in progress (at most 60 s of

@@ -2899,6 +2899,45 @@ console.log(stdout.trim());
 		assert.equal((await vm2.exited).code, 0);
 	});
 
+	test("worker mode: snapshot({ commit }) with a host file system mounted is not failed by packets the host sends on other connections",
+		{ skip: !kernelHasVsock && "the kernel under test has no kwvsock" }, async (t) => {
+		const mounts = () => ({ "/mnt/m": new MemoryFs({ "m.txt": "memory\n" }) });
+		const vm = await boot(t, { worker: true, log: () => {}, mounts: mounts() });
+		assert.ok(vm instanceof sdk.WorkerKernel);
+		await vm.exec("true"); // createKernel's mounts are done
+		// A steady stream to a program's stdin: packets for the guest on a connection the restore resets.
+		const p = await vm.spawn("sh", ["-c", "cat > /dev/null"], { pty: false });
+		const w = p.stdin.getWriter();
+		let streaming = true;
+		const stream = (async () => {
+			while (streaming) {
+				await w.write("x".repeat(64));
+				await new Promise((r) => setImmediate(r));
+			}
+		})().catch(() => {});
+		await new Promise((r) => setTimeout(r, 200));
+		// The snapshot point itself is busy while a packet waits in the kernel's queue (as inline): try again.
+		// The commit must not fail over the stream (it did on every try, "N vsock packets are on the way").
+		let snap: Awaited<ReturnType<typeof vm.snapshot>> | undefined;
+		for (let i = 0; !snap; i++) {
+			try {
+				await vm.snapshot({ commit: (s) => { snap = sdk.decodeSnapshot(sdk.encodeSnapshot(s)); } });
+			} catch (e) {
+				if (e instanceof sdk.SnapshotCommitError || !/vsock packets in flight/.test((e as Error).message) || i >= 50) throw e;
+				await new Promise((r) => setTimeout(r, 10));
+			}
+		}
+		streaming = false;
+		assert.equal((await vm.exited).kind, "stopped");
+		await stream;
+		assert.deepEqual(snap.devices.vsock?.mounts?.mounts.map((m) => m.path), ["/mnt/m"]);
+
+		const vm2 = await boot(t, { worker: true, log: () => {}, restore: snap, mounts: mounts() });
+		assert.ok(vm2 instanceof sdk.WorkerKernel);
+		assert.equal((await vm2.exec("cat", ["/mnt/m/m.txt"])).stdout, "memory\n");
+		await vm2.stop({ reason: "test" });
+	});
+
 	test("snapshot() with a data disk: resumes with the saved and the unsaved writes; refused once the disk changed", async (t) => {
 		const dir = mkdtempSync(path.join(tmpdir(), "unkernel-api-"));
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
