@@ -12,6 +12,7 @@
 //   UNKERNEL_TEST_WISP=wss://... ...                  # also a Wisp server on the internet (sent Origin: http://localhost)
 //   UNKERNEL_TEST_KERNEL=path ...                      # another bundle instead of the bundled kernel
 //   UNKERNEL_TEST_DISTRO_DIR=dir ...                   # where alpine.erofs is (default vendor/build/distro)
+//   UNKERNEL_MKFS_EROFS=path ...                       # mkfs.erofs for the erofs test (default vendor/toolchain/erofs-utils/bin/mkfs.erofs)
 //   UNKERNEL_TEST_CPUS=n ...                           # CPUs for an SMP kernel under test (the bundle's SMP kernel for n > 1)
 //   UNKERNEL_TEST_CONCURRENCY=n ...                    # tests at once (default: the number of cores; 1 = in order)
 //
@@ -64,6 +65,8 @@ const distroDir = path.resolve(process.env.UNKERNEL_TEST_DISTRO_DIR ?? fileURLTo
 const alpine = (kernelBytes.includes("cannot find valid erofs superblock") ? ["erofs", "ext4"] : ["ext4", "erofs"])
 	.map((f) => path.join(distroDir, `alpine.${f}`)).find((f) => existsSync(f));
 const noAlpine = !alpine && `no ${path.join(distroDir, "alpine.erofs")} (kernel/build.sh distro alpine)`;
+/** mkfs.erofs for the erofs compression test: the pinned build the distro images use (guest/tools/erofs-utils.sh). */
+const mkfsErofs = process.env.UNKERNEL_MKFS_EROFS ?? fileURLToPath(new URL("../vendor/toolchain/erofs-utils/bin/mkfs.erofs", import.meta.url));
 const kernelModule = await WebAssembly.compile(kernelBytes);
 const kernelImports = WebAssembly.Module.imports(kernelModule);
 /** 9p adds no import; its client's version string is in the kernel only with NET_9P (kw_defconfig). */
@@ -1137,6 +1140,36 @@ console.log(stdout.trim());
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	// lz4 decompresses a cluster into its output pages as one buffer, which erofs maps with vm_map_ram(); the flat
+	// vmalloc (kernel.md, Memory model) cannot map scattered pages, so erofs bounces them through a contiguous buffer.
+	test("erofs: lz4 and lz4hc images, also with big physical clusters, read back what mkfs.erofs packed",
+		{ skip: !existsSync(mkfsErofs) && `no ${mkfsErofs} (guest/tools/erofs-utils.sh)` }, async (t) => {
+		const dir = mkdtempSync(path.join(tmpdir(), "unkernel-api-erofs-"));
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const src = path.join(dir, "src");
+		mkdirSync(src);
+		// Text that lz4 shrinks several times (a cluster's output spans several pages), and bytes half of which it cannot.
+		const text = Array.from({ length: 20000 }, (_, i) => `line ${i}: the quick brown fox ${(i * 7919) % 1000}\n`).join("");
+		const mixed = new Uint8Array(1 << 20);
+		for (let i = 0, x = 1; i < mixed.length; i++) x = (x * 1103515245 + 12345) >>> 0, mixed[i] = i & 64 ? x >>> 24 : (i >> 9) & 0xff;
+		writeFileSync(path.join(src, "text.txt"), text);
+		writeFileSync(path.join(src, "mixed.bin"), mixed);
+		const want = [text, mixed].map((b) => createHash("md5").update(b).digest("hex"));
+		const images = [["lz4"], ["lz4hc"], ["lz4hc", "-C65536"], ["lz4", "-C131072", "-Efragments"]];
+		for (const [i, opts] of images.entries())
+			await promisify(execFile)(mkfsErofs, [`-z${opts[0]}`, ...opts.slice(1), path.join(dir, `${i}.erofs`), src]);
+		const disks = images.map((_, i) => new FileDisk(path.join(dir, `${i}.erofs`), { readOnly: true }));
+		const vm = await boot(t, { log: () => {}, disks });
+		t.after(() => { for (const d of disks) d.close(); }); // after boot()'s, which stops the kernel
+		for (const [i, opts] of images.entries()) {
+			const r = await vm.exec("sh", ["-c", `mkdir -p /mnt/e${i} && mount -t erofs -o ro /dev/wd${"abcd"[i]} /mnt/e${i} && cd /mnt/e${i} && md5sum text.txt mixed.bin`],
+				{ timeout: 120000 });
+			assert.equal(r.exitCode, 0, `-z${opts.join(" ")}: ${r.stderr}`);
+			assert.deepEqual(r.stdout.trim().split("\n").map((l) => l.split(/\s+/)[0]), want, `-z${opts.join(" ")}`);
+		}
+		assert.doesNotMatch((await vm.exec("dmesg")).stdout, /erofs.*(failed|error)|vmap/);
 	});
 
 	test("jit option: kwemu's JIT tier compiles hot guest code when on (the default) and nothing when off", async (t) => {
