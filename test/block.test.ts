@@ -3,7 +3,8 @@
 // Unit tests for the CowDisk overlay logic (core/block.ts) with a fake store,
 // the kwsparse format and its zero-block scan, FileDisk, Kernel.requestSync() and the disk side of
 // machine snapshots (write generations, sealing, snapshotDiskMismatch), and
-// HttpBase's read-ahead against a local Range server.
+// HttpBase's read-ahead against a local Range server, and opening a VM's
+// disks from specs (buildDisks, openDisks) all at once.
 //
 //   node --test test/block.test.ts
 import test from "node:test";
@@ -19,6 +20,8 @@ import { decodeKwsparse, encodeKwsparse, isZeroBlock, readKwsparse } from "../js
 import { IRQ_SYNC, Kernel } from "../js/core/kernel.ts";
 import { isZeroBytes } from "../js/core/zero-scan.ts";
 import { FileBase, FileDisk, createImageFromKwsparse } from "../js/node/disk.ts";
+import { buildDisks, coreDevices, type DeviceRegistry, type DiskSpec } from "../js/core/devices.ts";
+import { openDisks } from "../js/core/distro.ts";
 
 const B = 4096;
 
@@ -853,4 +856,156 @@ test("HttpBase background: a read in it before the prefetch settled starts it af
 		release();
 		await s.close();
 	}
+});
+
+// Opening a VM's disks (buildDisks, openDisks): every open starts at once,
+// the disks come back in the given order.
+const diskCtx = () => ({ module: new WebAssembly.Module(Uint8Array.of(0, 0x61, 0x73, 0x6d, 1, 0, 0, 0)), log: () => {}, onDiskError: () => {} });
+
+/** An image of `size` bytes filled with `fill`; with `distro`, an ext4 superblock labelled kwroot at 1 KiB. */
+function diskImage(size: number, fill: number, distro = false) {
+	const img = new Uint8Array(size).fill(fill);
+	if (distro) {
+		img.fill(0, 1024, 2048);
+		new DataView(img.buffer).setUint16(1024 + 0x38, 0xef53, true);
+		img.set(new TextEncoder().encode("kwroot"), 1024 + 0x78);
+	}
+	return img;
+}
+
+test("openDisks: a distro and two http disks behind a slow server open in about one round trip, in their given order", async () => {
+	const DELAY = 400, size = 1024 * KiB;
+	const images: Record<string, Uint8Array> = { "/distro": diskImage(size, 0, true), "/a": diskImage(size, 0xaa), "/b": diskImage(size, 0xbb) };
+	const server = http.createServer((req, res) => {
+		const img = images[req.url ?? ""];
+		const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+		setTimeout(() => {
+			if (!img || !m) { res.writeHead(404); res.end(); return; }
+			const start = Number(m[1]), end = Math.min(size - 1, Number(m[2]));
+			res.writeHead(206, { "content-range": `bytes ${start}-${end}/${size}`, "content-length": end - start + 1, etag: '"img"' });
+			res.end(img.subarray(start, end + 1));
+		}, DELAY);
+	});
+	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+	const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+	const spec = (p: string, extra = {}) => ({ kind: "http", url: base + p, readOnly: true, prefetch: false, ...extra }) as DiskSpec;
+	try {
+		const t0 = performance.now();
+		const { distro, disks, skipped } = await openDisks(spec("/distro"), [spec("/a"), spec("/missing", { optional: true }), spec("/b")], coreDevices, diskCtx());
+		const ms = performance.now() - t0;
+		// One after the other, the four opens took at least 4 * DELAY (1.7 s here); at once, one DELAY and some.
+		assert.ok(ms >= DELAY && ms < 3 * DELAY, `opened in ${ms.toFixed(0)} ms (one round trip: ${DELAY} ms)`);
+		assert.equal(distro?.disk.info.fs, "ext4");
+		assert.equal(distro?.owned, true);
+		assert.deepEqual(skipped.map((s) => s.index), [1]);
+		const first = await Promise.all(disks.map(async (d) => { const v = new Uint8Array(1); await d.read(0, [v]); return v[0]; }));
+		assert.deepEqual(first, [0xaa, 0xbb], "disk 0 is /a, disk 2 is /b");
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((r) => server.close(() => r()));
+	}
+});
+
+/**
+ * A registry with one disk kind, "gated": each open waits until the test
+ * opens or fails it, and the disks record their close. Its disks hold an
+ * ext4 head labelled kwroot, so one can be the distro.
+ */
+function gatedDisks() {
+	const head = diskImage(64 * KiB, 0, true);
+	const started: string[] = [], closed: string[] = [];
+	const gates = new Map<string, { open: () => void; fail: (e: Error) => void }>();
+	const registry: DeviceRegistry = {
+		disks: {
+			gated: (spec: { name: string }) => new Promise<BlockDevice>((resolve, reject) => {
+				started.push(spec.name);
+				gates.set(spec.name, {
+					open: () => resolve({
+						size: head.length,
+						read: (off: number, views: Uint8Array[]) => { for (const v of views) { v.set(head.subarray(off, off + v.length)); off += v.length; } },
+						write: () => {},
+						close: () => closed.push(spec.name),
+					} as unknown as BlockDevice),
+					fail: reject,
+				});
+			}),
+		},
+		backends: {},
+	};
+	const spec = (name: string, optional?: boolean) => ({ kind: "gated", name, optional }) as unknown as DiskSpec;
+	const tick = () => new Promise((r) => setTimeout(r, 10));
+	return { registry, spec, started, closed, gates, tick };
+}
+
+test("buildDisks: all opens start at once; the result keeps the given order; the first required failure in order wins and the others' disks are closed", async () => {
+	const passed = { size: 512, read: () => {}, write: () => {}, close: () => assert.fail("a caller's disk was closed") } as unknown as BlockDevice;
+	{
+		const g = gatedDisks();
+		const p = buildDisks([g.spec("a"), passed, g.spec("b"), g.spec("c", true)], g.registry, diskCtx());
+		await g.tick();
+		assert.deepEqual(g.started, ["a", "b", "c"], "every open started before any finished");
+		g.gates.get("c")!.fail(new Error("c is gone"));
+		g.gates.get("b")!.open();
+		g.gates.get("a")!.open();
+		const { disks, skipped } = await p;
+		assert.equal(disks.length, 3);
+		assert.equal(disks[1], passed);
+		assert.deepEqual(skipped, [{ index: 3, kind: "gated", reason: "c is gone" }]);
+		for (const d of [disks[0], disks[2]]) (d as unknown as { close(): void }).close();
+		assert.deepEqual(g.closed, ["a", "b"], "a is the first disk, b the third");
+	}
+	{
+		// d fails first, but b comes first in the given order: b's error is the one reported, after a and c settled.
+		const g = gatedDisks();
+		const p = buildDisks([g.spec("a"), passed, g.spec("b"), g.spec("c"), g.spec("d")], g.registry, diskCtx());
+		let settled = false;
+		void p.catch(() => {}).finally(() => (settled = true));
+		await g.tick();
+		g.gates.get("d")!.fail(new Error("d is gone"));
+		g.gates.get("b")!.fail(new Error("b is gone"));
+		g.gates.get("c")!.open();
+		await g.tick();
+		assert.equal(settled, false, "waits for a, still opening, so that it can close it");
+		g.gates.get("a")!.open();
+		await assert.rejects(p, (e: Error) => e.name === "BootError" && e.message === "disk 2 (gated): b is gone");
+		assert.deepEqual(g.closed.sort(), ["a", "c"]);
+	}
+});
+
+test("openDisks: the distro opens with the disks and comes first; a failure of either closes what the other opened, the distro's error first", async () => {
+	{
+		const g = gatedDisks();
+		const p = openDisks(g.spec("distro"), [g.spec("a")], g.registry, diskCtx());
+		await g.tick();
+		assert.deepEqual(g.started.sort(), ["a", "distro"]);
+		g.gates.get("a")!.open();
+		g.gates.get("distro")!.open();
+		const { distro, disks, skipped } = await p;
+		assert.equal(distro?.owned, true);
+		assert.equal(distro?.disk.info.label, "kwroot");
+		assert.equal(disks.length, 1);
+		assert.deepEqual(skipped, []);
+		assert.deepEqual(g.closed, []);
+	}
+	{
+		const g = gatedDisks();
+		const p = openDisks(g.spec("distro"), [g.spec("a"), g.spec("b")], g.registry, diskCtx());
+		await g.tick();
+		g.gates.get("a")!.fail(new Error("a is gone"));
+		g.gates.get("distro")!.fail(new Error("no such image"));
+		g.gates.get("b")!.open();
+		await assert.rejects(p, /distro: no such image/);
+		assert.deepEqual(g.closed, ["b"]);
+	}
+	{
+		const g = gatedDisks();
+		const p = openDisks(g.spec("distro"), [g.spec("a")], g.registry, diskCtx());
+		await g.tick();
+		g.gates.get("a")!.fail(new Error("a is gone"));
+		g.gates.get("distro")!.open();
+		await assert.rejects(p, /disk 0 \(gated\): a is gone/);
+		assert.deepEqual(g.closed, ["distro"]);
+	}
+	const none = await openDisks(undefined, [], gatedDisks().registry, diskCtx());
+	assert.deepEqual([none.distro, none.disks, none.skipped], [undefined, [], []]);
 });

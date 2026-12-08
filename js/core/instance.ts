@@ -32,8 +32,8 @@ import { Kernel, bundledBoot, moduleIsMemory64, type ExitResult, type KernelStat
 import { BootError, loadBytes, loadKernelModule, type BytesSource, type DownloadProgress, type KernelSource } from "./load.ts";
 import { NetStack, type NetBackend, type NetStats, type NetTunnel } from "./net.ts";
 import type { TailscaleClient, TailscaleEvent } from "./tailscale/client.ts";
-import { buildDisks, buildNet, isNetSpec, startTailscale, type DeviceRegistry, type DiskSpec, type NetSpec, type SkippedDisk } from "./devices.ts";
-import { openDistro, type DistroInfo, type DistroSource } from "./distro.ts";
+import { buildNet, isNetSpec, startTailscale, type DeviceRegistry, type DiskSpec, type NetSpec, type SkippedDisk } from "./devices.ts";
+import { openDisks, type DistroInfo, type DistroSource } from "./distro.ts";
 import { ConsoleOutput } from "./output.ts";
 import { snapshotCpuMismatch, type KernelSnapshot, type SnapshotOptions } from "./snapshot.ts";
 import { checkWorkerOptions, createKernelInWorker, type WorkerKernel } from "./worker-host.ts";
@@ -1254,15 +1254,8 @@ export async function createKernelOn(platform: Platform, opts: CreateKernelOptio
 	const devCtx = { module, log, onDiskError: (i: number, e: unknown) => { try { opts.onDiskError?.(i, e); } catch {} } };
 	if (opts.distro !== undefined && !initrd && opts.cmdline === undefined && !opts.restore)
 		throw new BootError("boot", "distro: the kernel has no initramfs to mount it (use the bundled kernel, unkernel.wasm, or pass initrd or cmdline)");
-	const distro = opts.distro === undefined ? undefined : await openDistro(opts.distro, platform.devices, devCtx, platform.distroSpec);
 	const items = opts.disks ?? [];
-	let built: Awaited<ReturnType<typeof buildDisks>>;
-	try {
-		built = await buildDisks(items, platform.devices, devCtx);
-	} catch (e) {
-		if (distro?.owned) distro.disk.close();
-		throw e;
-	}
+	const { distro, ...built } = await openDisks(opts.distro, items, platform.devices, devCtx, platform.distroSpec);
 	const { skipped } = built;
 	const owned = built.disks.filter((d) => !items.includes(d));
 	if (distro?.owned) owned.push(distro.disk);
