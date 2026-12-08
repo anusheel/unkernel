@@ -241,7 +241,7 @@ Signed-off-by: Pooya Parsa <pooya@pi0.io>
  arch/wasm/kernel/cpu.c                   |  196 ++++
  arch/wasm/kernel/entry.S                 |  174 +++
  arch/wasm/kernel/head.S                  |   45 +
- arch/wasm/kernel/irq.c                   |  374 +++++++
+ arch/wasm/kernel/irq.c                   |  370 +++++++
  arch/wasm/kernel/irqflags.c              |   10 +
  arch/wasm/kernel/kwemu_stub.c            |   51 +
  arch/wasm/kernel/park.c                  | 1277 ++++++++++++++++++++++
@@ -273,7 +273,7 @@ Signed-off-by: Pooya Parsa <pooya@pi0.io>
  drivers/tty/hvc/Makefile                 |    1 +
  drivers/tty/hvc/hvc_wasm.c               |  174 +++
  scripts/Makefile.clang                   |    1 +
- 106 files changed, 10774 insertions(+)
+ 106 files changed, 10770 insertions(+)
  create mode 100644 arch/wasm/Kbuild
  create mode 100644 arch/wasm/Kconfig
  create mode 100644 arch/wasm/Kconfig.debug
@@ -5618,7 +5618,7 @@ diff --git a/arch/wasm/kernel/irq.c b/arch/wasm/kernel/irq.c
 new file mode 100644
 --- /dev/null
 +++ b/arch/wasm/kernel/irq.c
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,370 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Interrupts. There is no asynchronous delivery: pending "interrupts" (the
@@ -5932,20 +5932,16 @@ new file mode 100644
 +	/* Stacks of tasks that moved away: dropped before this CPU sleeps. */
 +	kw_stack_drain();
 +	if (!kw_irq_pending() && timeout != 0) {
-+		if (smp_processor_id() == 0) {
++		if (smp_processor_id() == 0)
 +			kw_idle(timeout);	/* the host's devices may wake it too */
-+			kw_last_yield_ns = wasm_cpu_clock_get_monotonic();
-+		} else {
++		else
 +			/* Until an IPI (kw_irq_raise()) or the timer; no JSPI needed. */
 +			__builtin_wasm_memory_atomic_wait32((int *)kw_this_irq_word(),
 +							    0, timeout);
-+		}
 +	}
 +#else
-+	if (!READ_ONCE(wasm_host_irqs) && timeout != 0) {
++	if (!READ_ONCE(wasm_host_irqs) && timeout != 0)
 +		kw_idle(timeout);
-+		kw_last_yield_ns = wasm_cpu_clock_get_monotonic();
-+	}
 +#endif
 +
 +	state = irqentry_enter(&regs);
