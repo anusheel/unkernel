@@ -3739,7 +3739,7 @@ console.log(stdout.trim());
 			for (let i = 0; ; i++) {
 				const seen = await onCpus(s);
 				if (seen.length >= cpus) return;
-				if (i > 100) assert.fail(`${label}: the counters ran on CPUs ${seen.join(",")} only, of ${cpus}`);
+				if (i > 100) assert.fail(`${label}: the counters ran on CPUs ${seen.join(",")} only, of ${cpus} (online: ${(await s("cat /sys/devices/system/cpu/online")).trim()})`);
 				await new Promise((r) => setTimeout(r, 100));
 			}
 		};
@@ -3748,8 +3748,13 @@ console.log(stdout.trim());
 		const advanced = async (s: (cmd: string) => Promise<string>, label: string) => {
 			const c0 = await counters(s);
 			assert.equal(c0.length, cpus + 2, `${label}: ${c0}`);
-			await new Promise((r) => setTimeout(r, 500));
-			const c1 = await counters(s);
+			// A counter writes its file every 50 rounds (the pipe's every 200 lines): beside a loaded host one may
+			// take longer than half a second.
+			let c1 = c0;
+			for (let i = 0; i < 20 && !c1.every((v, j) => v > c0[j]!); i++) {
+				await new Promise((r) => setTimeout(r, 500));
+				c1 = await counters(s);
+			}
 			assert.ok(c1.every((v, i) => v > c0[i]!), `${label}: every counter advances (${c0} -> ${c1})`);
 		};
 		await advanced(sh, "before");
@@ -3793,10 +3798,12 @@ console.log(stdout.trim());
 		// kwtest's SMP checks in the restored machine (they need idle CPUs: the counters end), then across a
 		// snapshot of it (threads on several CPUs: exclusives, futexes, moves; 5 s on 4 CPUs), restored again.
 		// Where the threads ran and whether a woken or exec'd task moved race with the host's load (testing.md),
-		// so those checks may fail under a busy test run, but only as placement misses: no failed call (err 0),
+		// so those checks may fail under a busy test run, but only as placement misses (one CPU held none of the spread
+		// threads at the midpoint; across the snapshot they may not run in their 2 s at all): no failed call (err 0),
 		// every exec'd child exited with its CPU (abnormal 0), nothing read wrong (bad 0). Every count and every
 		// other check must hold.
 		const smpOk = (out: string) => out.split("\n").filter((l) => l.startsWith("FAIL")).every((l) =>
+			new RegExp(`^FAIL move: spread: ${2 * cpus} threads started on CPU 0 ran on CPUs (0x)?[0-9a-f]+, [0-9/]+ per CPU after 1\\.2 s, \\d+ CPU changes in \\d+ fphot rounds \\(0 bad\\)$`).test(l) ||
 			/^FAIL move: a thread woken in read\(\) on a CPU a busy thread keeps: .*\(\d+ away, 0 bad, err 0\)/.test(l) ||
 			/^FAIL move: exec beside a busy thread on CPU 0: \d+ of \d+ new images started on another CPU \([0-9+]+; err 0, abnormal 0, bad 0\)$/.test(l) ||
 			/^FAIL smp: .* atomic add (\d+), cas (\d+), mutex (\d+) \(want \1, \2, \3\)$/.test(l));
