@@ -596,14 +596,25 @@ parts that are easy to get wrong.
   snapshot has `commit`) and posts `snapshot`. With `commit` the owner
   saves the mounts in `#commitHeld()`, while the kernel waits at its
   consistent point: the guest's side is quiet there, and the owner's is
-  unless a request is unanswered (`MountTable.snapshotBusy()`) or packets
-  it sent have not reached the kernel yet (the worker counts those it
-  delivered, `snapshot-held`'s `vsockIn`, against the owner's count);
+  unless a request is unanswered (`MountTable.snapshotBusy()`) or a packet
+  it sent on a mount's connection had not reached the kernel at the
+  snapshot point (`snapshot-held`'s `vsockIn`: the packets the kernel had
+  taken there, the worker's count less what its device still queues; the
+  owner keeps the ports of its latest 8192 packets to tell which
+  connections the others were on, and packets on other connections do
+  not count, since a restore resets those);
   either fails the commit, and the kernel goes on (a SnapshotCommitError,
   as a busy snapshot point inline). `test/api.test.ts` saves a held open
-  file and resumes it in a worker. The worker runs
+  file and resumes it in a worker, and commits while the owner streams to
+  a program's stdin. The worker runs
   `KernelInstance.snapshot()` and answers `snapshot-result` with the
-  memory transferred (no second copy; shared from 2 GiB). Every `snapshot` is answered before
+  memory transferred (no second copy; shared from 2 GiB). A shared copy cannot
+  be detached: it is freed only once both threads have collected their
+  objects for it, the owner's and the worker's, so back to back snapshots
+  of such a machine can hold two copies for a while (the page cannot make
+  the worker's engine collect). A copy that cannot be allocated refuses
+  the snapshot (`snapshot: the memory could not be copied (...)`), before
+  any disk is sealed, and the guest goes on. Every `snapshot` is answered before
   `exit`: the exit waits for the snapshots in progress (at most 60 s of
   awake time, `awakeTimeout()`), answers any still open as failed, then
   waits for saves in flight (at most 10 s of awake time). With a wall-clock
@@ -630,7 +641,15 @@ parts that are easy to get wrong.
   `transferRestore: true` (WorkerOption) the caller's buffer is handed
   over and detached, for a snapshot read for one boot (the CLI's
   `--restore`, the page); a shared memory (2 GiB or more) is posted as it
-  is. A snapshot from either mode resumes in either
+  is, and with `transferRestore` the caller's view is replaced by an empty
+  one; a second restore of such a snapshot is refused (`snapshot: its
+  memory is empty`). The worker drops its reference once the kernel's
+  memory holds the snapshot, so a restored tab keeps one copy, not two
+  (once the worker's engine collects). Neither `createKernelOn()` (its
+  closures keep its scope) nor `Kernel` (KernelConfig.restore) keeps the
+  snapshot after the boot, in either mode: a caller that drops its own
+  leaves it to the collector (`test/api.test.ts`).
+  A snapshot from either mode resumes in either
   (`test/api.test.ts`: a worker's snapshot resumed inline and in a worker,
   one with a data disk resumed in a worker, saved again there and resumed
   inline).
@@ -640,8 +659,8 @@ parts that are easy to get wrong.
   yields), so everything the owner sends waits for that unless the shared
   transport carries it.
   - Display: frames are "latest frame", sent against credits (at most 2,
-    each carrying a buffer to reuse). The worker copies packed XRGB rows;
-    the owner converts to RGBA, off the kernel's thread. No OffscreenCanvas
+    each carrying a buffer to reuse). The worker copies packed rows in the
+    display's format; the owner converts to RGBA, off the kernel's thread. No OffscreenCanvas
     in the worker: it would make `frame()` platform-dependent and draw on
     the kernel's thread. The `display` size function stays on the owner.
   - `evdev` is `RemoteEvdev`: InputHost's methods forwarded in order to
@@ -664,7 +683,7 @@ parts that are easy to get wrong.
   so input lands in the same slice. Idle: `poll_oneoff` calls `idle()`
   (sets IDLE, then checks the doorbell; the owner bumps the doorbell, then
   checks IDLE, both seq-cst) and the owner posts one `kick` per idle wait.
-  Frames: a SharedArrayBuffer per display size, three XRGB slots as a
+  Frames: a SharedArrayBuffer per display size, three slots as a
   triple buffer (the worker never touches the front slot). A failed
   allocation falls back to credits. shm reads go through a third ring
   (`SHM_HEAD`), answered by a "shm-read" message posted from the clock
@@ -1497,8 +1516,10 @@ parts that are easy to get wrong.
   and answers EILSEQ for such a link target.
 - Inode numbers: qid.path is the backend's (dev, ino) (dev << 40 xor ino),
   else a 63-bit hash of the path with the top bit set, which a rename
-  changes. Readdir entries carry the same numbers (nodeFs lstats each
-  entry, so `ls -i` matches `stat`). qid.version is the backend's
+  changes. The export root always gets the hash: Linux keeps a mount's root
+  inode, so a guest restored onto another host directory keeps its root.
+  Readdir entries carry the same numbers (nodeFs lstats each entry, so
+  `ls -i` matches `stat`). qid.version is the backend's
   `FsAttr.version`, else from mtime and size; a revalidation that sees it (or
   the size or mtime) change drops the file's cached pages. 0 makes the
   guest open the file P9L_DIRECT (no page cache; `fs/9p/fid.h`), which
@@ -2061,6 +2082,13 @@ parts that are easy to get wrong.
   directly, read-only). `HttpBase` with `strict` refuses a range whose
   total size or ETag (or Last-Modified) differs from what `open()` saw,
   so a changed image fails reads instead of mixing two images.
+  `ignoreValidator` (also in the `http` spec and `openDistroDisk()`; #239)
+  drops the validator from every check, strict or not, and from the
+  identity, and leaves the HTTP cache in its default mode: for hosts
+  whose edge nodes disagree on a file's ETag (GitHub Pages: its unpack
+  time, a second apart between nodes). Only the size then tells a
+  changed image, so it is safe with a URL that names one build (a
+  content hash in the file name).
 - `HttpBase` `prefetch` (default: the image's distro header, distro.ts;
   a number overrides it, `false` turns it off; the `http` spec's and
   `openDistroDisk()`'s `prefetch`): `open()` starts one streaming request

@@ -1444,7 +1444,8 @@ static void fp_checks(char *self)
 		char *av[] = { self, "fpstate", NULL };
 
 		__asm__ volatile("msr fpcr, %0\n\tmsr fpsr, %1" : : "r"(dirty_cr), "r"(dirty_sr));
-		execv(self, av);
+		/* execvp: from a shell, argv[0] is the command as typed ("kwtest"). */
+		execvp(self, av);
 		_exit(99);
 	}
 	__asm__ volatile("msr fpcr, %0\n\tmsr fpsr, xzr" : : "r"(old));
@@ -1453,7 +1454,8 @@ static void fp_checks(char *self)
 	CHECK(WIFEXITED(st_fork) && !WEXITSTATUS(st_fork) && WIFEXITED(st_exec) && !WEXITSTATUS(st_exec),
 	      "fp: fork keeps FPCR and FPSR (%s), exec clears them (%s)",
 	      WIFEXITED(st_fork) && !WEXITSTATUS(st_fork) ? "ok" : "BAD",
-	      WIFEXITED(st_exec) && !WEXITSTATUS(st_exec) ? "ok" : "BAD");
+	      WIFEXITED(st_exec) && !WEXITSTATUS(st_exec) ? "ok" :
+	      WIFEXITED(st_exec) && WEXITSTATUS(st_exec) == 99 ? "exec failed" : "BAD");
 }
 
 /*
@@ -3519,7 +3521,9 @@ static void fb_checks(void)
  * read, poll, nanosleep, futex and epoll_wait, or run hot() in user mode,
  * while this process requests cycles through /proc/kwpark (and is parked
  * itself while it waits). Interrupted sleeps must restart transparently;
- * only epoll_wait may return EINTR (as after SIGSTOP and SIGCONT).
+ * only epoll_wait may return EINTR (as after SIGSTOP and SIGCONT). This
+ * process also holds a PSI trigger, whose kernel thread (psimon) must park
+ * with the rest and still report CPU pressure after the cycles.
  */
 struct park_info {
 	unsigned req, done, users, kthreads;
@@ -3637,14 +3641,45 @@ static int park_child(int kind, int rfd, volatile int *shared, volatile int *ein
 	return 1;
 }
 
+/*
+ * One more spinner than CPUs: the trigger (written by this process) must
+ * fire, which only psimon does. An event from before is taken first.
+ */
+static int psi_fires(int psi)
+{
+	struct pollfd pf = { psi, POLLPRI, 0 };
+	pid_t kids[9];
+	int n = sysconf(_SC_NPROCESSORS_ONLN) + 1, i, r;
+
+	if (n < 2)
+		n = 2;
+	if (n > 9)
+		n = 9;
+	poll(&pf, 1, 0);
+	for (i = 0; i < n; i++)
+		if (!(kids[i] = fork()))
+			for (volatile unsigned long x = 0;; x++)
+				;
+	pf.revents = 0;
+	r = poll(&pf, 1, 5000);
+	for (i = 0; i < n; i++) {
+		if (kids[i] > 0) {
+			kill(kids[i], SIGKILL);
+			waitpid(kids[i], NULL, 0);
+		}
+	}
+	return r == 1 && (pf.revents & (POLLPRI | POLLERR)) == POLLPRI;
+}
+
 static void park_checks(void)
 {
 	struct park_info p = { 0 }, first;
-	int fds[PK_N][2], st[PK_N], bad_cycles = 0, ok_children = 0, i, n = 0;
+	int fds[PK_N][2], st[PK_N], bad_cycles = 0, ok_children = 0, i, n = 0, psi, fired = 0;
 	unsigned long long us_sum = 0, us_max = 0;
 	volatile int *shared;
 	pid_t pid[PK_N];
 	char wake[PK_N] = { 'r', 'p', 0, 0, 'e', 0 };
+	static const char trigger[] = "some 10000 500000";
 
 	if (park_read(&first)) {
 		CHECK(0, "park: no /proc/kwpark");
@@ -3658,6 +3693,13 @@ static void park_checks(void)
 		pid[i] = fork();
 		if (pid[i] == 0)
 			_exit(park_child(i, fds[i][0], &shared[0], &shared[1]));
+	}
+
+	/* A trigger written by root starts psimon (kernel/sched/psi.c). */
+	psi = open("/proc/pressure/cpu", O_RDWR | O_NONBLOCK);
+	if (psi >= 0 && write(psi, trigger, sizeof(trigger)) != sizeof(trigger)) {
+		close(psi);
+		psi = -1;
 	}
 
 	/* Let them block (or start computing), then park and resume 20 times. */
@@ -3687,10 +3729,16 @@ static void park_checks(void)
 		close(fds[i][0]);
 		close(fds[i][1]);
 	}
-	CHECK(!bad_cycles && ok_children == PK_N && p.users >= PK_N + 1 && p.kthreads > 0,
+	if (psi >= 0)
+		fired = psi_fires(psi);
+	CHECK(!bad_cycles && ok_children == PK_N && p.users >= PK_N + 1 && p.kthreads > 0 && fired,
 	      "park: %d/20 cycles (%u user tasks, %u kernel threads, %llu us mean, %llu us max); "
-	      "read, poll, nanosleep, futex restarted, epoll_wait EINTR %d times, hot() in user mode: %d/%d children ok",
-	      n, p.users, p.kthreads, n ? us_sum / n : 0, us_max, shared[1], ok_children, PK_N);
+	      "read, poll, nanosleep, futex restarted, epoll_wait EINTR %d times, hot() in user mode: %d/%d children ok; "
+	      "PSI trigger %s",
+	      n, p.users, p.kthreads, n ? us_sum / n : 0, us_max, shared[1], ok_children, PK_N,
+	      psi < 0 ? "REFUSED" : fired ? "held, fired after the cycles" : "held, DID NOT FIRE after the cycles");
+	if (psi >= 0)
+		close(psi);
 	munmap((void *)shared, 4096);
 }
 
@@ -5208,6 +5256,55 @@ static void jit_smp_checks(void)
 	js_smc_check();
 	mv_setaff(0, mv.all);
 }
+
+/* CPUs in a sysfs list such as "0-3" or "0,2-3"; 0 if it cannot be read. */
+static long cpu_list_count(const char *path)
+{
+	char list[256] = "";
+	long n = 0;
+
+	if (!read_line(path, "", 0, list, sizeof(list)))
+		return 0;
+	for (char *p = list; *p >= '0' && *p <= '9';) {
+		long a = strtol(p, &p, 10), b = a;
+
+		if (*p == '-')
+			b = strtol(p + 1, &p, 10);
+		n += b - a + 1;
+		if (*p != ',')
+			break;
+		p++;
+	}
+	return n;
+}
+
+/*
+ * The kernel brings the other CPUs up after boot, the first time CPU 0
+ * idles for 20 ms (arch/wasm/kernel/smp.c), and kwtest as rdinit keeps it
+ * busy: without this wait every SMP check below would see one CPU and be
+ * skipped. Sleep (CPU 0 idle) until the tasks' CPUs (the affinity mask,
+ * which sysconf() counts) are all the present ones. Not with nosmp or
+ * maxcpus=, which can keep CPUs offline (kwtty's wait_cpus() has the same
+ * rule, and also knows that maxcpus=NR_CPUS means no limit).
+ */
+static void wait_cpus(void)
+{
+	char cmdline[1024] = "", *t;
+	long present, online = 0, t0 = mv_now_ms();
+
+	read_line("/proc/cmdline", "", 0, cmdline, sizeof(cmdline));
+	for (t = strtok(cmdline, " \n"); t; t = strtok(NULL, " \n"))
+		if (!strncmp(t, "maxcpus=", 8) || !strcmp(t, "nosmp"))
+			return;
+	mkdir("/sys", 0555);
+	mount("sysfs", "/sys", "sysfs", 0, NULL); /* EBUSY when it is mounted */
+	present = cpu_list_count("/sys/devices/system/cpu/present");
+	if (present < 2)
+		return;
+	while ((online = sysconf(_SC_NPROCESSORS_ONLN)) < present && mv_now_ms() - t0 < 30000)
+		usleep(50 * 1000);
+	CHECK(online == present, "cpus: %ld of %ld present CPUs online after %ld ms", online, present, mv_now_ms() - t0);
+}
 #endif /* __aarch64__ */
 
 static void *hot_thread(void *arg)
@@ -5259,6 +5356,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "smp")) {
 		mkdir("/proc", 0555);
 		mount("proc", "/proc", "proc", 0, NULL);
+		wait_cpus();
 		uaccess_checks();
 		fb_checks();
 		smp_checks();
@@ -5279,6 +5377,7 @@ int main(int argc, char **argv)
 #ifdef __aarch64__
 	isa_checks();
 	isa_result_checks(argv[0]);
+	wait_cpus();
 #endif
 
 	/* brk/malloc and anonymous mmap */

@@ -354,10 +354,13 @@ const { code, kind } = await vm.exited;          // 0, "halt"
 Importing `unkernel` picks the Node or browser entry automatically, and
 `unkernel/node` or `unkernel/web` selects one explicitly. The kernel ships
 in the package (`unkernel/unkernel.wasm`) and loads from next to the entry,
-streamed and compiled while it downloads. It carries a small base system
-that mounts a distro image read-only under an overlay root and runs its
-init; `createKernel()` without `distro` boots the base shell
-(busybox and unkernel's tools), which needs no download.
+streamed and compiled while it downloads. Vite's dev server before Vite 8
+pre-bundles the entry away from it (and from the GL and Vulkan renderers'
+files): there, add `optimizeDeps: { exclude: ["unkernel"] }` to the Vite
+config. It carries a small base system that mounts a distro image
+read-only under an overlay root and runs its init; `createKernel()`
+without `distro` boots the base shell (busybox and unkernel's tools),
+which needs no download.
 
 The distro images are not in the package. On Node, `fetchDistro("alpine")`
 (or `"debian"`) downloads one once from the GitHub release of the
@@ -483,7 +486,9 @@ faster, in the origin private file system (`backend: "opfs"`, for a kernel
 in a worker: `{ kind: "data", template: "bundled", backend: "opfs" }`);
 `migrateDataDisk()` moves one from IndexedDB to OPFS. Anything that implements
 `BlockDevice` works too, and a disk of your own can be the root:
-`cmdline: "console=hvc0 root=/dev/wda rw"` with `initrd: null`.
+`cmdline: "console=hvc0 root=/dev/wda rw"` with `initrd: null`. The kernel
+takes at most 16 disks, `/dev/wda` to `/dev/wdp`, the distro image
+included; `createKernel()` rejects more with a `BootError`.
 
 `distro` takes an image of your own too: an erofs or ext4 file system
 labelled `kwroot` with an aarch64 user space, a working `/bin/sh`, and an
