@@ -56,7 +56,7 @@ their top):
   top bar, the Dock, the launcher and a window's title bar (`App.tsx`,
   `Window.tsx`). `themes/index.ts` lists them and switches without a
   reload: Settings, Desktop, kept as `kw.desktop-theme`; `?desktop=<id>` for one
-  load; without a choice, by the device (`DEFAULT_THEME`): iOS on an iPhone or iPad, Android on an Android device, else KDE. The colour theme (dark or light, `data-theme`) is apart from it.
+  load (bare `/` opens the full multi-window desktop with Settings + Linux terminal, while `?poc=1` or `?desktop=0` opens the single-screen `PocPlayground.tsx`); without a choice, by the device (`DEFAULT_THEME`): iOS on an iPhone or iPad, Android on an Android device, else `unkernel`. The colour theme (dark or light, `data-theme`) is apart from it.
 - The desktop's headless core (`core/`: window manager, commands and
   shortcuts, app registry, Dock pins, stores; no React, no CSS, nothing of
   the SDK but types, so `test/desktop.test.ts` runs it under plain Node).

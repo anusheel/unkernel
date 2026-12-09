@@ -465,3 +465,29 @@ test("over Wisp: the policy sees the placeholder address, its looked-up name and
 		c.destroy();
 	});
 });
+
+test("gateLookup: gates DNS lookup() and ICMP ping() through the policy", async () => {
+	const { backend } = fakeInner();
+	let lookupCalls = 0, pingCalls = 0;
+	const inner: NetBackend = {
+		...backend,
+		async lookup(name) { lookupCalls++; return backend.lookup(name); },
+		async ping() { pingCalls++; return true; },
+	};
+	const seen: NetPolicyInfo[] = [];
+	const pb = policyBackend(inner, (info) => {
+		seen.push({ ...info });
+		return !String(info.dnsName ?? info.host).includes("blocked");
+	}, { gateLookup: true });
+
+	assert.deepEqual(await pb.lookup("blocked.test"), []);
+	assert.equal(lookupCalls, 0, "denied lookup never reaches inner DNS");
+	const ips = await pb.lookup("dns.test");
+	assert.deepEqual(ips, ["198.18.0.7"]);
+	assert.equal(lookupCalls, 1);
+
+	assert.equal(await pb.ping!("198.18.0.7", 1000), true);
+	assert.equal(pingCalls, 1);
+	assert.equal(await pb.ping!("blocked.host", 1000), false);
+	assert.equal(pingCalls, 1, "denied ping never reaches inner ping");
+});

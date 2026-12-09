@@ -12,8 +12,9 @@ import { inSurface, isField } from "../focus.ts";
 import { KW } from "../kw.ts";
 import { useStore } from "../store.ts";
 import { fmtMiB } from "../format.ts";
+import { policyEngine, usePolicySnapshot } from "../policy-ui.ts";
 import { Alert, AlertButton, AlertContent, Dialog } from "./Dialog.tsx";
-import { Mark } from "./icons.tsx";
+import { BellIcon, CloseIcon, Mark } from "./icons.tsx";
 
 /**
  * After Suspend: a card in the middle of the desktop with Resume, which
@@ -153,5 +154,31 @@ export function Confirm() {
 		<Alert id="confirm" open={!!ask} seq={ask?.id} icon={ask?.icon} title={ask?.title ?? ""} msg={ask?.msg} detail={ask?.url}
 			ok={ask?.ok ?? "OK"} cancel={ask?.cancel} danger={ask?.danger} untrusted={ask?.untrusted} yesNo={!ask?.required} required={ask?.required}
 			onAnswer={(ok) => { if (ask) ui.answer(ok, ask.id); }} />
+	);
+}
+
+/** Desktop notification banners delivered by `/etc/policy/focus.prompt` (`notify-send` + Focus burst). */
+export function PolicyToasts() {
+	const toasts = usePolicySnapshot().toasts;
+	if (!toasts.length) return null;
+	return (
+		<div id="policy-toasts" aria-live="polite" className="pointer-events-none fixed top-9 right-3 z-[47] flex w-[min(360px,calc(100vw-24px))] flex-col gap-2 font-mono text-[12px]">
+			{toasts.map((t) => (
+				<div key={t.id} data-policy-toast={t.sender} className="popover pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line-strong px-3 py-2">
+					<BellIcon size={13} className="mt-1 flex-none text-ok" />
+					<div className="min-w-0 flex-1">
+						<div className="flex items-center justify-between gap-2">
+							<span className="truncate font-sans text-[12.5px] font-semibold text-fg">{t.sender}</span>
+							<span className="flex-none text-[11px] text-ok">Delivered</span>
+						</div>
+						<p className="mt-0.5 font-sans text-[12px] leading-snug text-muted">{t.message}</p>
+						<div className="mt-1 text-[10.5px] text-faint">{t.reason} · {t.latencyMs} ms</div>
+					</div>
+					<button type="button" aria-label="Dismiss notification" onClick={() => policyEngine.dismissToast(t.id)} className="rounded p-0.5 text-faint hover:bg-hover hover:text-fg">
+						<CloseIcon size={12} />
+					</button>
+				</div>
+			))}
+		</div>
 	);
 }

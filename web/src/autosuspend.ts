@@ -319,6 +319,22 @@ export class AutoSuspend {
 		if (this.state === "idle" && !this.#settled && this.#d.facts().hidden) this.#consider();
 	}
 
+	/** Update the background suspend delay at runtime (e.g. Never -> null, 15s / Prompt -> 15). */
+	setDelay(delayS: number | null): void {
+		if (this.#d.delayS === delayS) return;
+		this.#d.delayS = delayS;
+		if (this.state === "armed") {
+			this.#cancelTimer();
+			this.state = "idle";
+			this.#settled = false;
+		}
+		if (this.state === "idle" && this.#d.facts().hidden) {
+			this.#settled = false;
+			this.#tries = 0;
+			this.#consider();
+		}
+	}
+
 	#consider(): boolean {
 		const why = autoSuspendBlocker(this.#d.facts(), this.#d.delayS);
 		if (why) {

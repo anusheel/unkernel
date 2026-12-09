@@ -256,6 +256,7 @@ export default defineConfig({
 		tailwindcss(),
 		nitro({
 			...(wlandPkg ? { buildDir: path.join(wlandLocal, "build"), output: { dir: path.join(wlandLocal, "output") } } : {}),
+			features: { websocket: true },
 			// The kernel (9 MiB) is sent br/zstd/gzip-encoded by the Node server.
 			// Every file in the output's public directory is compressed (types
 			// it does not know count as text), which is why the distro images
@@ -265,6 +266,11 @@ export default defineConfig({
 			// gitignored): never part of a build.
 			ignore: ["public/distros/**"],
 			handlers: [
+				// Prompt-as-an-OS-Setting LLM policy evaluator (/api/policy/evaluate).
+				{ route: "/api/policy/evaluate", handler: "./server/policy.ts" },
+				// Built-in Wisp v1 WebSocket relay (/wisp/) with post-DNS SSRF guard.
+				{ route: "/wisp", ws: true, handler: "./server/wisp.ts" },
+				{ route: "/wisp/**", ws: true, handler: "./server/wisp.ts" },
 				// The guest preview (src/preview.ts): /vm/** reaches the server only when the
 				// service worker (public/vm-sw.js, served at /vm-sw.js) did not answer.
 				{ route: "/vm/**", handler: "./server/vm.ts" },

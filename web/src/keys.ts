@@ -61,6 +61,7 @@ import { openAbout } from "./components/About.tsx";
 import { toggleDisplay } from "./display.ts";
 import { KW } from "./kw.ts";
 import { toggleLauncher } from "./launcher.ts";
+import { toggleSpotlight } from "./policy-ui.ts";
 import { togglePreview } from "./preview.ts";
 import { appOf, closeApp, openSection, openSettings } from "./sysapps.ts";
 import { ui$ } from "./store.ts";
@@ -83,7 +84,7 @@ export const CHORD = "Ctrl-Shift";
 export type CommandId =
 	| "console" | "new-tab" | "new-window" | "close-tab"
 	| "system" | "settings" | "storage" | "env" | "log" | "errors" | "keys"
-	| "display" | "wayland" | "launcher" | "preview" | "copy" | "reboot" | "suspend" | "about"
+	| "display" | "wayland" | "launcher" | "spotlight" | "preview" | "copy" | "reboot" | "suspend" | "about"
 	| "snap-left" | "snap-right" | "snap-up" | "snap-down";
 
 /**
@@ -129,7 +130,8 @@ const PAGE: Command[] = [
 		if (ui$().get().wayland.attached || waylandFocused()) toggleWayland();
 		else KW.ui!.toast("No Wayland app runs: wland CMD in a terminal starts one (the launcher's foot)");
 	} },
-	{ id: "launcher", group: "app", keys: ["o"], combos: APPLE ? ["Meta+KeyK", "Ctrl+Shift+KeyO"] : ["Ctrl+Shift+KeyO"], label: "Apps: the launcher (again closes it)", brief: "apps", run: () => toggleLauncher() },
+	{ id: "launcher", group: "app", keys: ["o"], combos: ["Ctrl+Shift+KeyO"], label: "Apps: the launcher (again closes it)", brief: "apps", run: () => toggleLauncher() },
+	{ id: "spotlight", group: "app", keys: ["k"], combos: APPLE ? ["Meta+KeyK", "Ctrl+Shift+KeyK"] : ["Ctrl+Shift+KeyK"], label: "Spotlight: search /workspace governed by /etc/policy/spotlight.prompt", brief: "search", run: () => toggleSpotlight() },
 	{ id: "preview", group: "app", keys: ["p"], label: "Browser: a web server in the guest (the last port, or 8000; in front, minimizes it)", brief: "browser", run: () => togglePreview() },
 	{ id: "copy", group: "app", keys: ["y"], label: "Copy diagnostics", brief: "copy", run: () => KW.ui!.copyDiagnostics() },
 	{ id: "reboot", group: "machine", keys: ["r"], label: "Reboot (asks first)", brief: "reboot", run: () => KW.ui!.confirmReboot() },

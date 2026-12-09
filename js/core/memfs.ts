@@ -73,11 +73,13 @@ function checkName(name: string, path: string): void {
 export class MemoryFs implements Fs {
 	#root: MemNode;
 	#nextIno = 2;
+	#uncached: boolean;
 	#listeners = new Set<(c: MemoryFsChange) => void>();
 
-	/** A file system with `tree`'s files (see FsTree), or empty. */
-	constructor(tree?: FsTree) {
+	/** A file system with `tree`'s files (see FsTree), or empty; `uncached` reports version 0 so Linux 9p reads bypass guest page cache. */
+	constructor(tree?: FsTree, opts?: { uncached?: boolean }) {
 		const now = Date.now();
+		this.#uncached = !!opts?.uncached;
 		this.#root = { ino: 1, type: "dir", mode: 0o755, uid: FS_DEFAULT_OWNER, gid: FS_DEFAULT_OWNER, atimeMs: now, mtimeMs: now, ctimeMs: now, version: 1, nlink: 2, children: new Map() };
 		if (tree) this.#fill("", tree);
 	}
@@ -194,7 +196,7 @@ export class MemoryFs implements Fs {
 		size ??= n.type === "file" ? (n.dynamic ? this.#bytes(n).length : n.size ?? 0) : n.type === "symlink" ? enc.encode(n.target!).length : 4096;
 		return {
 			type: n.type, mode: n.mode, size, uid: n.uid, gid: n.gid, nlink: n.nlink, ino: n.ino,
-			atimeMs: n.atimeMs, mtimeMs: n.mtimeMs, ctimeMs: n.ctimeMs, version: n.dynamic ? 0 : n.version,
+			atimeMs: n.atimeMs, mtimeMs: n.mtimeMs, ctimeMs: n.ctimeMs, version: this.#uncached || n.dynamic ? 0 : n.version,
 		};
 	}
 

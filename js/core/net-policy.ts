@@ -56,6 +56,8 @@ export interface PolicyBackendOptions {
 	 * elsewhere. Default false.
 	 */
 	connectByName?: boolean;
+	/** Gate `lookup(name)` (port 53) and `ping(host)` (port 0) through `policy` too. Default false. */
+	gateLookup?: boolean;
 	log?: (msg: string) => void;
 }
 
@@ -214,6 +216,7 @@ export function policyBackend(inner: NetBackend, policy: NetPolicy, opts: Policy
 	const maxBytes = opts.maxBytes ?? MAX_BYTES;
 	const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
 	const byName = opts.connectByName ?? false;
+	const gateLookup = opts.gateLookup ?? false;
 	const names = new Map<string, string>();       // address -> the name last looked up for it
 	const waiting = new Set<() => void>();         // each undecided connection's abort()
 	const innerUdp = inner.udp?.bind(inner);
@@ -417,21 +420,30 @@ export function policyBackend(inner: NetBackend, policy: NetPolicy, opts: Policy
 				};
 			},
 		}),
-		lookup(name) {
-			return inner.lookup(name).then((ips) => {
-				const n = normHost(name);
-				if (n) {
-					for (const ip of ips) {
-						if (ip === n) continue;
-						names.delete(ip);
-						names.set(ip, n);
-						if (names.size > MAX_NAMES) names.delete(names.keys().next().value!);
-					}
+		async lookup(name) {
+			const n = normHost(name);
+			if (gateLookup) {
+				const v = await ask({ transport: "udp", host: n ?? name, port: 53, ...(n ? { dnsName: n, name: n } : {}) });
+				if (v === false) return [];
+			}
+			const ips = await inner.lookup(name);
+			if (n) {
+				for (const ip of ips) {
+					if (ip === n) continue;
+					names.delete(ip);
+					names.set(ip, n);
+					if (names.size > MAX_NAMES) names.delete(names.keys().next().value!);
 				}
-				return ips;
-			});
+			}
+			return ips;
 		},
-		...(innerPing && { ping: innerPing }),
+		...(innerPing && {
+			ping: gateLookup ? async (host: string, timeoutMs: number) => {
+				const dnsName = names.get(host);
+				const v = await ask({ transport: "udp", host, port: 0, ...(dnsName ? { dnsName } : {}) });
+				return v === false ? false : innerPing(host, timeoutMs);
+			} : innerPing,
+		}),
 		close() {
 			for (const abort of [...waiting]) abort();
 			inner.close?.();

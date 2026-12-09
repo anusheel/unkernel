@@ -33,6 +33,7 @@ import type { ExitResult, Kernel } from "./kernel.ts";
 import { CowDisk, type BlockDevice } from "./block.ts";
 import { OpfsDisk } from "./opfs-disk.ts";
 import { BootError } from "./load.ts";
+import type { NetPolicyInfo, NetPolicyVerdict } from "./net-policy.ts";
 import { RemoteTunnel } from "./net-tunnel.ts";
 import type { DisplayMode, DisplaySize } from "./display.ts";
 import type { SoundChunk, SoundSink, SoundSource } from "./sound.ts";
@@ -248,6 +249,8 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 	gpuInit.catch(() => {});
 	const gpuReplies = new Map<number, (r: GpuReply) => void>();
 	let gpuRid = 0;
+	const netPolicyReplies = new Map<number, (v: NetPolicyVerdict) => void>();
+	let netPolicyRid = 0;
 	const gpuTransfer = (req: GpuRequest) => (req.data ? [req.data.buffer as ArrayBuffer] : undefined);
 	const gpuLink: GpuLink = {
 		init: gpuInit,
@@ -444,6 +447,17 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 				distro: spec.distro,
 				net: spec.net,
 				netTunnel: tunnel,
+				netPolicy: spec.netPolicy ? (info: NetPolicyInfo) => new Promise<NetPolicyVerdict>((resolve) => {
+					const id = ++netPolicyRid;
+					const timer = setTimeout(() => {
+						if (netPolicyReplies.delete(id)) resolve(false);
+					}, 8000);
+					netPolicyReplies.set(id, (v) => {
+						clearTimeout(timer);
+						resolve(v);
+					});
+					post({ t: "net-policy", id, info });
+				}) : undefined,
 				onDiskError: (index, err) => {
 					const e = err as Error | undefined;
 					post({ t: "disk-error", index, error: { name: e?.name ?? "Error", message: e?.message ?? String(err), stack: e?.stack } });
@@ -541,6 +555,8 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 		void vm.exited.then(async (res) => {
 			clearInterval(timer);
 			clearInterval(pollTimer);
+			for (const [, done] of netPolicyReplies) done(false);
+			netPolicyReplies.clear();
 			shared?.detach();
 			flush();
 			flushVsock();
@@ -601,6 +617,12 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 			const done = gpuReplies.get(msg.rid);
 			gpuReplies.delete(msg.rid);
 			done?.(msg.reply);
+			break;
+		}
+		case "net-policy-verdict": {
+			const done = netPolicyReplies.get(msg.id);
+			netPolicyReplies.delete(msg.id);
+			done?.(msg.verdict);
 			break;
 		}
 		case "resize":

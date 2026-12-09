@@ -29,22 +29,23 @@ import "@wterm/dom/src/terminal.css";
 import { WTerm } from "@wterm/dom";
 import { prefetchApkIndexes } from "./apk.ts";
 import { AUTO_SUSPEND_HOLD_MS, AutoSuspend, AutoSuspendSkip, LEAVE_OFFER_MS, LEAVE_STAYED_MS, Pause, SuspendSaveError, allowLeave, autoSuspendLabel, pageLeaving, quietStart, resumeAskedFor, resumeChoice, resumedNote, sessionRoom, wantLeavePrompt, type SuspendFacts } from "./autosuspend.ts";
-import { CPUS_ONCE_KEY, GL_DISTROS, INLINE_ONCE_KEY, REPO, UP_ONCE_KEY, dataSizeCap, swapCmdline, vkAdapterBlocker } from "./config.ts";
+import { CPUS_ONCE_KEY, GL_DISTROS, INLINE_ONCE_KEY, UP_ONCE_KEY, dataSizeCap, swapCmdline, vkAdapterBlocker } from "./config.ts";
 import { OTHER_TAB, attachDataDisk, dataStores, detachDataDisk, diskLockFreed, downloadKwsparse, exportDataDisk, importDataDisk, resetDataDisk, resetOpfsDataDisk, runDataJob, storageState, acquireDiskLock, type DataAttach, type DiskLock } from "./data.ts";
 import { createDisplayUi } from "./display.ts";
 import { isPageChrome, ownsKeys } from "./focus.ts";
 import { agoSince, capitalize, fmtMiB, fmtS, fmtSize, plural } from "./format.ts";
 import { KW } from "./kw.ts";
 import { showcaseFromUrl, waitPort } from "./launcher.ts";
-import { browserNet, browserNetSpec } from "./net.ts";
+import { browserNetSpec } from "./net.ts";
 import { openCommand } from "./open.ts";
+import { evaluateGuestNetConnection, policyEngine, shouldAutoSuspendBackgroundTab, startVfsPreviewMode } from "./policy-ui.ts";
 import { store } from "./prefs.ts";
 import { attachPreview, closePreview, openPreview, previewState, previewSupported, previewUrl } from "./preview.ts";
 import { isRunning, isStopped, ui$ } from "./store.ts";
 import { desktop } from "./wm.ts";
 import { currentTerminal } from "./termtabs.ts";
 import { ScreenTail, clearSession, loadSession, saveSession, sessionCpus, sessionInfo, sessionMismatch, type SessionDevices, type SessionMeta } from "./session.ts";
-import { APPLE, CHORD, keyFor, PREFIX } from "./keys.ts";
+import { keyFor, PREFIX } from "./keys.ts";
 import { dropLegacyScope } from "./sw.ts";
 import { clearResumeRequest, setResumeRequest, takeResumeRequest } from "./ui.ts";
 import { createTerminals, ctrlCInterrupts, pasteText, setTermFont, termText, TERM_OPTIONS } from "./wterms.ts";
@@ -55,7 +56,7 @@ import { attachBluetooth } from "./bluetooth.ts";
 import { attachUsb } from "./usb.ts";
 import { cameraIn, micIn, soundOut } from "./media.ts";
 import {
-	BootError, ConsoleRouter, KernelInstance, SnapshotCommitError, WorkerKernel, bundledBoot, createKernel,dataDiskInfo, fenceDataDisk, loadKernelModule, openDistroDisk, opfsAvailable, serveWasiPrograms, snapshotDiskMismatch,
+	BootError, ConsoleRouter, KernelInstance, SnapshotCommitError, WorkerKernel, bundledBoot, createKernel, createPolicyCommands, dataDiskInfo, fenceDataDisk, loadKernelModule, openDistroDisk, opfsAvailable, serveWasiPrograms, snapshotDiskMismatch,
 	type BlockDevice, type DataDiskBackend, type DistroDisk, type BootProgress, type DiskSpec, type DiskState, type DownloadProgress, type Kernel, type KernelHandle, type KernelSnapshot, type SnapshotHoldDecision,
 	type CameraColour, type GlStats, type VirglTotals,
 } from "./sdk.ts";
@@ -541,9 +542,10 @@ export function start(): void {
 		return KW.sync!();
 	};
 	document.addEventListener("visibilitychange", () => {
-		// A suspend that starts now seals the disks itself (autosuspend.ts); else sync them.
-		if (document.visibilityState === "hidden") { if (!auto.hidden()) void KW.sync!().then(dataStatus); }
-		else auto.shown();
+		if (document.visibilityState === "hidden") {
+			// A suspend that starts now seals the disks itself (autosuspend.ts); else sync them.
+			if (!auto.hidden()) void KW.sync!().then(dataStatus);
+		} else auto.shown();
 	});
 	addEventListener("pagehide", () => { void KW.sync!(); });
 	/** Download the data disk as a .kwsparse.gz file (synced first). */
@@ -755,19 +757,22 @@ export function start(): void {
 	// Each step already shows its own time: the summary is the total from page load.
 	const summary = () => `${SGR.dim}Booted in${SGR.off} ${SGR.bold}${fmtS(Date.now() - KW.t0)}${SGR.off}` +
 		(smp ? ` ${SGR.dim}on ${cfg.cpus} CPUs${SGR.off}` : cfg.worker ? ` ${SGR.dim}in a Web Worker${SGR.off}` : "") + "\r\n";
-	// Two lines under the summary of a fresh boot: the source (an OSC 8 link,
-	// which wterm opens on Ctrl/⌘-click) and how to open the app launcher.
-	const link = (url: string, text: string) => `\x1b]8;;${url}\x1b\\${text}\x1b]8;;\x1b\\`;
-	const notes = () => [`${SGR.dim}Source${SGR.off}  ${link(REPO, REPO.replace(/^https:\/\//, ""))}`,
-		`${SGR.dim}Apps${SGR.off}    ${cfg.coarse ? "tap the grid in the Dock" : `press ${SGR.bold}${APPLE ? "⌘ K" : `${CHORD}-O`}${SGR.off}`}`];
-	// Pip, glimmer's seed and the logo (assets/logo.svg), left of the summary
-	// and the notes; left out where the lines would wrap.
+	// Pip, glimmer's seed and the logo (assets/logo.svg), left of the welcome
+	// hint lines; left out where the lines would wrap.
 	const PIP_W = PIP.width + 2; // with the gap before the text
 	const visible = (s: string) => s.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "").replace(/\x1b\[[0-9;]*m/g, "").length;
 	const intro = () => {
-		const lines = [summary().replace(/\r\n$/, ""), ...notes()];
-		if (term.cols < PIP_W + Math.max(...lines.map(visible)) + 1) return lines.join("\r\n") + "\r\n";
-		return ["", ...lines].map((s, i) => `${PIP[i]}  ${s}`).join("\r\n") + "\r\n";
+		const linuxRel = __KW_BUILD__.linux || "7.3";
+		const headerLines = [
+			`${SGR.bold}unkernel${SGR.off} · Linux ${linuxRel} aarch64 (Wasm) ${SGR.dim}· ${fmtS(Date.now() - KW.t0)}${SGR.off}`,
+			`${SGR.dim}Policies:${SGR.off} /etc/policy/*.prompt  ${SGR.dim}|  Workspace:${SGR.off} /workspace`,
+			`${SGR.dim}Try:${SGR.off} spotlight 2026 · wget -S --spider https://youtube.com`,
+		];
+		const extraTry = `${SGR.dim}    ${SGR.off} cat /etc/policy/auto-sleep.prompt · rm -rf /workspace/.ssh`;
+		if (term.cols < PIP_W + Math.max(...headerLines.map(visible)) + 1) {
+			return [...headerLines, extraTry].join("\r\n") + "\r\n";
+		}
+		return ["", ...headerLines].map((s, i) => `${PIP[i]}  ${s}`).join("\r\n") + `\r\n${" ".repeat(PIP_W)}${extraTry}\r\n`;
 	};
 	// The command line is shown only when it is not the default one.
 	const cmdlineNote = () => (cfg.cmdlineGiven ? `: ${SGR.dim}${cfg.cmdline}${SGR.off}` : "");
@@ -1240,12 +1245,29 @@ export function start(): void {
 	const autoWhat = cfg.autosuspend === null ? "off" : `${autoSuspendLabel(cfg.autosuspendParam).toLowerCase()} when the tab is hidden`;
 	ui.check("autosuspend", "Suspend in the background", "info", autoWhat,
 		cfg.autosuspend === null ? "Options, Suspend in the background" : "a system used since it booted; it resumes when the tab is shown");
+	const effectiveAutoSuspendDelay = (): number | null => {
+		const mode = policyEngine.getPolicy("auto-sleep")?.mode ?? "off";
+		if (mode === "off") return null;
+		if (mode === "prompt") return 15;
+		const opt = ui$().get().options.autosuspend;
+		if (opt === "now") return 0;
+		const s = Number(opt);
+		return Number.isFinite(s) && s > 0 ? s : 15;
+	};
 	/** Not suspended while hidden: said once the tab is shown. */
 	let autoNote: string | null = null;
 	const auto = new AutoSuspend({
-		delayS: cfg.autosuspend,
+		delayS: effectiveAutoSuspendDelay(),
 		facts,
 		async suspend() {
+			const sleepMode = policyEngine.getPolicy("auto-sleep")?.mode ?? "off";
+			if (sleepMode === "off") throw new AutoSuspendSkip("Auto-Sleep is set to Never", true);
+			if (sleepMode === "prompt") {
+				const gate = await shouldAutoSuspendBackgroundTab();
+				if (!gate.allowSuspend) {
+					throw new AutoSuspendSkip(`kept awake by /etc/policy/auto-sleep.prompt (${gate.reason})`);
+				}
+			}
 			// What KW.suspend() refuses for good (it says why when used by hand).
 			if (typeof indexedDB === "undefined") throw new AutoSuspendSkip("this browser has no IndexedDB to keep the session in");
 			if (otherTab) throw new AutoSuspendSkip("this tab runs without the data disk, which another tab has");
@@ -1291,6 +1313,9 @@ export function start(): void {
 		setTimeout: (fn, ms) => setTimeout(fn, ms),
 		clearTimeout: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
 	});
+	const syncAutoDelay = () => auto.setDelay(effectiveAutoSuspendDelay());
+	policyEngine.subscribe(syncAutoDelay);
+	ui$().subscribe(syncAutoDelay);
 	/** The resumed session's time while the tab is hidden: its toast shows once the tab is shown, once. */
 	let resumedPending: number | null = null;
 	/**
@@ -1942,6 +1967,15 @@ export function start(): void {
 			bluetooth: true,
 			// A USB root hub, for WebUSB devices attached later (usb.ts); nothing until one is.
 			usb: true,
+			// Prompt-as-an-OS-Setting: /etc/policy/*.prompt and /workspace backed by live 9p MemoryFs mounts,
+			// plus guest Linux commands (`policy`, `spotlight`, `rm`, `notify-send`) in /run/kw/bin.
+			mounts: {
+				"/etc/policy": policyEngine.policyFs,
+				"/workspace": policyEngine.workspaceFs,
+			},
+			commands: createPolicyCommands(policyEngine),
+			// Focus Internet (/etc/policy/internet.prompt): kernel-level TLS ClientHello SNI & HTTP Host filter.
+			netPolicy: evaluateGuestNetConnection,
 		};
 		// The network: Wisp (net.ts), as a spec in worker mode or with the Tailscale node (which runs on
 		// this thread in both modes; the SDK bridges its packets to the worker), else a NetStack here.
@@ -1995,7 +2029,7 @@ export function start(): void {
 					})
 					: createKernel({
 						...common, ...glDevices(), kernel: module, disks: dataDisks as BlockDevice[], restore, distro: distroDisk ?? undefined,
-						net: tailscale ? netSpec() : browserNet({ enabled: cfg.net, servers: cfg.wisp, routes: cfg.routes, log }), // Wisp (net.ts)
+						net: netSpec(), // Wisp (net.ts)
 					});
 			};
 			if (resume) {
@@ -2051,7 +2085,9 @@ export function start(): void {
 		// The guest's WASI programs (.wasm files, run by kwwasi over vsock port 1021)
 		// on the page's wasm engine, each in a Web Worker (js/web/wasi.ts).
 		const wasi = vm.vsock ? serveWasiPrograms(vm.vsock, { log }) : undefined;
-		void vm.exited.then(() => { vmExited = true; wasi?.close(); });
+		const bootedForPolicy = vm;
+		policyEngine.attachGuest((file, args, opts) => bootedForPolicy.exec(file, [...(args ?? [])], opts));
+		void vm.exited.then(() => { vmExited = true; policyEngine.attachGuest(null); wasi?.close(); });
 		g.vm = vm;
 		KW.vm = vm;
 		KW.wasi = wasi;
@@ -2215,6 +2251,11 @@ export function start(): void {
 	}
 
 	boot().catch((e: StageError) => {
+		if (e.kind === "memory" && !cfg.simulate.length) {
+			ui.check("mem", "Kernel memory", "warn", "VFS preview (browser OOM)", e.message);
+			void startVfsPreviewMode("Browser refused WebAssembly.Memory allocation; running in VFS Preview mode");
+			return;
+		}
 		console.error(e);
 		stopTerminals("the boot failed");
 		unquiet();

@@ -16,6 +16,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { trackBottom } from "../bottom.ts";
 import { KW } from "../kw.ts";
 import { installShortcuts } from "../keys.ts";
+import { isDesktopMode } from "../policy-ui.ts";
 import { ui$, useStore } from "../store.ts";
 import { terminalHasFocus } from "../termtabs.ts";
 import { useTheme } from "../themes/index.ts";
@@ -26,13 +27,20 @@ import { Keys } from "./Keys.tsx";
 import { KeysHud } from "./KeysHud.tsx";
 import { Launchpad } from "./Launcher.tsx";
 import { useBlank } from "./BootIndicator.tsx";
-import { Confirm, OtherTabCard, PasteDialog, ResumeCard, Toast } from "./Overlays.tsx";
+import { Confirm, OtherTabCard, PasteDialog, PolicyToasts, ResumeCard, Toast } from "./Overlays.tsx";
 import { Apps } from "./Apps.tsx";
+import { PocPlayground } from "./PocPlayground.tsx";
+import { SpotlightModal } from "./SpotlightModal.tsx";
 import { TopBar } from "./TopBar.tsx";
 import { Wallpaper } from "./Wallpaper.tsx";
 import { Workspace } from "./Workspace.tsx";
 
 export function App() {
+	if (!isDesktopMode()) return <><PocPlayground /><OtherTabCard /><PasteDialog /><Confirm /><PolicyToasts /><Toast /></>;
+	return <DesktopApp />;
+}
+
+function DesktopApp() {
 	const cfg = KW.config;
 	const state = useStore((s) => s.state);
 	const blank = useBlank();
@@ -80,6 +88,8 @@ export function App() {
 			<KeysHud />
 			<PasteDialog />
 			<Confirm />
+			<SpotlightModal />
+			<PolicyToasts />
 			<Toast />
 		</>
 	);
