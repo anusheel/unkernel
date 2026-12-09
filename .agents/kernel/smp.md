@@ -27,8 +27,15 @@ The host side: js.md, CPU threads.
 - **After boot.** By default `smp_init()` brings up CPU 0 only
   (`kw_smp_init_cpus()` sets `setup_max_cpus` to 1 unless `maxcpus=` is
   given), and the first time CPU 0 idles for 20 ms or more once init
-  runs (`SYSTEM_RUNNING`, `kw_smp_idle()` in `kw_idle()`), or idles at all
-  a second after its first idle then, or takes its timer interrupt a
+  runs (`SYSTEM_RUNNING`, `kw_smp_idle()` in `kw_idle()`), or has been
+  quiet for 20 ms (idles with no task in iowait, each woken for at most
+  2 ms of work: after boot RCU callbacks kept the tick running and khvcd
+  polled the console every 10 to 30 ms, so single idles stayed under
+  20 ms for 0.1 to 0.6 s and a program the host started right after
+  `createKernel()` waited for that; 4 CPUs, Node, medians, 2026-12-09:
+  737 to 437 ms to its output with the base shell, 786 to 579 ms on
+  Alpine, 1060 to 772 ms on Debian, Alpine's prompt unchanged), or
+  idles at all a second after its first idle then, or takes its timer interrupt a
   second after its first one then (`kw_smp_tick()`: work started right at
   the prompt may keep CPU 0 from ever idling again, and with the idle as
   the only trigger the CPUs then stayed down), a work item brings up the
@@ -47,7 +54,7 @@ The host side: js.md, CPU threads.
   sees every CPU. kwparkd brings up what is left before a park cycle
   (`kw_smp_bringup_sync()`): a CPU that came up after a snapshot would
   find no state to resume. `kw.smp=boot` brings them up in `smp_init()`;
-  `kw.smp=NS` sets the idle in ns (0: the first). `kwtty serve` polls
+  `kw.smp=NS` sets the idle and the quiet in ns (0: the first idle). `kwtty serve` polls
   every 25 ms, longer than that idle, and does not wait with `nosmp`,
   `kw.smp=boot` or a `maxcpus=` other than NR_CPUS (the kernel brings up
   what it will before init then).
