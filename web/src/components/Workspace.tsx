@@ -28,6 +28,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { terminalAppMeta } from "../appwindows.ts";
 import { KW } from "../kw.ts";
+import { isDesktopMode } from "../policy-ui.ts";
 import { appWinId, openSettings } from "../sysapps.ts";
 import { closeTerminalWindow } from "../terminals.ts";
 import { CONSOLE_WIN, configureTerminals, openConsoleWindow } from "../termtabs.ts";
@@ -55,7 +56,7 @@ function openConsole(): void {
 	const h = Math.round(Math.max(420, (innerHeight - 64) * 0.84));
 	openConsoleWindow(el, { w, h }); // once: a hot reload of this module keeps the window and its #term
 }
-openConsole();
+if (isDesktopMode()) openConsole();
 KW.wm = wm;
 
 const compactQuery = () => matchMedia(`(max-width: ${COMPACT_PX - 0.02}px)`);

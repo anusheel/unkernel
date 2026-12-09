@@ -53,6 +53,10 @@ export const CUSTOM_POLICY_TEMPLATES: ReadonlyArray<Partial<PolicySetting> & { i
 ];
 
 export const shQuote = (s: string): string => `'${s.replace(/[\r\n\0]/g, " ").replace(/'/g, "'\\''")}'`;
+export const isDesktopMode = (): boolean => {
+	const p = typeof location === "undefined" ? null : new URLSearchParams(location.search), d = p?.get("desktop");
+	return Boolean((d && d !== "0") || p?.has("showcase"));
+};
 
 export interface AutoSleepCheckView { status: "evaluating" | "awake" | "suspended"; headline: string; detail: string; reason: string; latencyMs: number; engine: string; armedWatch: boolean }
 export interface FocusBrowserView { url: string; host: string; loading: boolean; allow: boolean; reason: string; latencyMs: number; engine: string }
@@ -99,18 +103,42 @@ export const closeSpotlight = (): void => { if (policyUi$.get().spotlightOpen) p
 export const toggleSpotlight = (): void => policyUi$.set({ spotlightOpen: !policyUi$.get().spotlightOpen });
 export const setSpotlightQuery = (spotlightQuery: string): void => policyUi$.set({ spotlightQuery });
 
+function sanitizeFocusUrl(raw: string): { url: string; host: string } {
+	const clean = raw.trim().replace(/[\x00-\x20<>'"`]+/g, "");
+	if (clean && !/^(?:javascript|data|vbscript|file|about|blob):/i.test(clean)) {
+		try {
+			const u = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`), host = u.hostname.toLowerCase();
+			if (host && (host.includes(".") || host === "localhost" || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host))) {
+				const tail = `${u.pathname}${u.search}`.replace(/\/+$/, "");
+				return { url: `${host}${tail && tail !== "/" ? tail : ""}`, host };
+			}
+		} catch {}
+	}
+	return { url: "github.com", host: "github.com" };
+}
+
 let browserVisitSeq = 0;
 export async function visitFocusBrowserSite(rawUrl: string, recordAudit = true): Promise<FocusBrowserView> {
 	const seq = ++browserVisitSeq;
-	const url = rawUrl.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "github.com";
-	const host = (url.split("/")[0] ?? url).split(":")[0]!.toLowerCase();
-	const preset = FOCUS_INTERNET_SITES.find((s) => s.label.toLowerCase() === url.toLowerCase() || s.label.split("/")[0]?.toLowerCase() === host);
+	const { url, host } = sanitizeFocusUrl(rawUrl), bareHost = host.replace(/^www\./, "");
+	const preset = FOCUS_INTERNET_SITES.find((s) => s.label.toLowerCase() === url.toLowerCase() || s.label.split("/")[0]?.toLowerCase() === bareHost);
 	policyUi$.set({ browser: { ...policyUi$.get().browser, url, host, loading: true } });
-	const res = await policyEngine.evaluateItems("internet", [{ id: url, label: url, meta: preset?.meta ?? `Browser navigation to https://${url}` }], { recordAudit });
+	const res = await policyEngine.evaluateItems("internet", [{ id: url, label: url, meta: preset?.meta ?? `Web navigation to https://${url} (domain: ${host})` }], { recordAudit });
 	const dec = res.decisions[0] ?? { id: url, allow: false, reason: "Blocked by policy" };
 	const next: FocusBrowserView = { url, host, loading: false, allow: dec.allow, reason: dec.reason, latencyMs: res.latencyMs, engine: res.engine };
 	if (seq === browserVisitSeq) policyUi$.set({ browser: next });
 	return next;
+}
+export const visitFocusSite = visitFocusBrowserSite;
+
+export async function addWorkspaceTestFile(rawName: string, snippet: string): Promise<string | null> {
+	const trimmed = rawName.trim().replace(/^\/+/, "").replace(/^workspace\/+/, "");
+	if (!trimmed) return null;
+	const full = resolveGuestPath(trimmed, "/workspace");
+	if (!full.startsWith("/workspace/") || full === "/workspace") return null;
+	policyEngine.workspaceFs.writeFile(full.slice("/workspace".length), `${(snippet.trim() || trimmed).replace(/\r\n/g, "\n")}\n`);
+	await policyEngine.refreshLedger("spotlight");
+	return full;
 }
 
 export async function evaluateGuestNetConnection(info: NetPolicyInfo): Promise<boolean> {

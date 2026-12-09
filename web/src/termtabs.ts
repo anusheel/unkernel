@@ -278,7 +278,7 @@ export function setCurrent(n: number): void {
 }
 
 /** Terminal n is shown (its window's active tab, and the WM shows the window). */
-export const isTabShown = (n: number): boolean => shownMap.get(n) ?? false;
+export const isTabShown = (n: number): boolean => shownMap.get(n) ?? (n === 0 && !$.get().windows.length);
 
 // ---- keeping the DOM, the shown state and the WM's titles in step -----------------
 const shownMap = new Map<number, boolean>();

@@ -15,21 +15,21 @@ import {
 import { sanitizePolicySlug, type PolicyMode, type PolicySetting } from "../sdk.ts";
 import { BellIcon, ErrIcon, LayersIcon, LockIcon, MoonIcon, NetIcon, PauseIcon, PlayIcon, PromptIcon, SearchIcon, ShieldIcon } from "./icons.tsx";
 
-const SITE_PREVIEWS: Record<string, { title: string; badge?: string; desc: string }> = {
+export const SITE_PREVIEWS: Record<string, { title: string; badge?: string; desc: string }> = {
 	"docs.google.com": { title: "Q4 Board Deck · Slide 14 of 18", badge: "3 collaborators live", desc: "ARR growth, enterprise pipeline milestones, and 2026 operating plan synced cleanly." },
 	"github.com": { title: "anusheel/unkernel · Pull Requests", badge: "CI passing", desc: "Prompt-as-an-OS-Setting (/etc/policy/*.prompt): kernel TLS SNI filter and live MemoryFs sync." },
 	"wikipedia.org": { title: "Operating System Policy Architecture · Wikipedia", desc: "Separation of mechanism and policy allows user-defined rules to govern kernel subsystems." },
 };
 
-export function PolicyModeSwitch({ policy, idPrefix = "policy-mode", compact = false }: { policy: PolicySetting; idPrefix?: string; compact?: boolean }) {
+export function PolicyModeSwitch({ policy, idPrefix = "policy-mode", compact = false, large = false }: { policy: PolicySetting; idPrefix?: string; compact?: boolean; large?: boolean }) {
 	return (
-		<div role="radiogroup" aria-label={`${policy.title} mode`} className={`inline-flex flex-none rounded-lg border border-line-strong bg-bg p-0.5 ${compact ? "text-[11.5px]" : ""}`}>
+		<div role="radiogroup" aria-label={`${policy.title} mode`} className={`${large ? "grid w-full grid-cols-3 rounded-xl p-1" : "inline-flex flex-none rounded-lg p-0.5"} border border-line-strong bg-bg ${compact ? "text-[11.5px]" : ""}`}>
 			{(["off", "on", "prompt"] as const).map((m: PolicyMode) => {
 				const active = policy.mode === m, label = m === "off" ? policy.offModeLabel : m === "on" ? policy.onModeLabel : "✦ Prompt";
 				return (
 					<button key={m} id={`${idPrefix}-${m}`} data-policy-mode={m} type="button" role="radio" aria-checked={active}
 						onClick={() => void policyEngine.setMode(policy.id, m)}
-						className={`rounded-md font-medium transition-colors select-none ${compact ? "px-2 py-0.5" : "h-7 px-3.5 text-[12.5px]"} ${
+						className={`rounded-lg font-medium transition-colors select-none ${large ? "h-10 px-4 text-[15px]" : compact ? "px-2 py-0.5" : "h-7 px-3.5 text-[12.5px]"} ${
 							active ? (m === "prompt" ? "bg-fg text-bg shadow-sm" : m === "on" ? "bg-warn/20 text-warn ring-1 ring-warn/50" : "bg-ink/15 text-fg") : "text-muted hover:text-fg"
 						}`}>
 						{label}
