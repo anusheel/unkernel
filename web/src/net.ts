@@ -17,11 +17,17 @@ function wispUrl(u: string): string {
 }
 
 /**
- * The page's Wisp servers: the build's (KW_WISP, vite.config.ts), else the
- * project's. A page served elsewhere needs its own: built with KW_WISP, or
- * loaded with ?wisp=, which overrides both.
+ * The page's Wisp servers: the build's (KW_WISP, vite.config.ts), else our
+ * built-in Nitro `/wisp/` WebSocket relay on self-hosted origins, or the
+ * project's on unkernel.dev.
  */
-export const DEFAULT_WISP_SERVERS: readonly string[] = Object.freeze(__KW_WISP__.length ? __KW_WISP__.map(wispUrl) : PROJECT_WISP_SERVERS);
+export const DEFAULT_WISP_SERVERS: readonly string[] = Object.freeze(
+	__KW_WISP__.length
+		? __KW_WISP__.map(wispUrl)
+		: typeof location !== "undefined" && !/(?:^|\.)unkernel\.dev$/i.test(location.hostname)
+			? [wispUrl("/wisp/")]
+			: PROJECT_WISP_SERVERS,
+);
 
 /** Guest-visible host name to base URL; null or empty: none. */
 type Routes = Record<string, string> | null;

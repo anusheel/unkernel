@@ -27,18 +27,18 @@
 /** A terminal: the console's #term, a tab's .term-pty, the wterm, a Terminal window's body. */
 const TERMINALS = '#term, .term-pty, .wterm, [data-app="terminal"]';
 const FIELDS = "input, select, textarea, [contenteditable]";
-/** The system apps (sysapps.ts .kw-app), every modal <dialog> (#confirm, #paste: Dialog.tsx), the launcher. */
-const SURFACES = ".kw-app, dialog, #launcher";
+/** The system apps (sysapps.ts .kw-app), every modal <dialog> (#confirm, #paste: Dialog.tsx), the launcher, and Spotlight. */
+const SURFACES = ".kw-app, dialog, #launcher, #spotlight-modal";
 /** The Dock (#dock), the top bar, an open menu (Menu.tsx), the Dock's group stack (DockStack.tsx) or the top bar's popovers (ControlCenter.tsx BarPopover: data-tb-pop), all in portals on <body>. */
 const BARS = "#dock, #topbar, [role=menu], #dock-stack, [data-tb-pop]";
-/** The toast's button, the Resume card's. */
-const CARDS = "#toast, #resume-card";
+/** The toast's button, the Resume card's, and Focus policy notification banners. */
+const CARDS = "#toast, #resume-card, #policy-toasts";
 /**
- * The page's own controls: the system apps, the bars, the confirm dialog.
+ * The page's own controls: the system apps, the bars, the confirm dialog, Spotlight, and policy notification toasts.
  * Not the paste dialog, the launcher, the cards or fields: they lead into the
  * machine (a paste, a launch, Continue, the Display's soft keyboard).
  */
-const CHROME = `.kw-app, #confirm, ${BARS}`;
+const CHROME = `.kw-app, #confirm, #spotlight-modal, #policy-toasts, ${BARS}`;
 
 type Target = EventTarget | Element | null | undefined;
 const el = (t: Target): Element | null => (t && typeof (t as Element).closest === "function" ? (t as Element) : null);

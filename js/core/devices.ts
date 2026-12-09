@@ -32,6 +32,7 @@
 //          tunnel's packets to the owner, net-tunnel.ts RemoteTunnel)
 
 import { BaseDisk, CowDisk, F_RO, HttpBase, type BlockDevice, type CowDiskStats } from "./block.ts";
+import { policyBackend, type NetPolicy } from "./net-policy.ts";
 import { OpfsDisk, type OpfsDiskStats } from "./opfs-disk.ts";
 import { BootError } from "./load.ts";
 import { NetStack, type NetBackend, type NetTunnel } from "./net.ts";
@@ -270,7 +271,7 @@ export async function buildDisks(items: ReadonlyArray<BlockDevice | DiskSpec>, r
 }
 
 /** Build the network device of a spec; `tunnel` is the spec's `tailscale` (or a worker's RemoteTunnel), built by the caller. */
-export function buildNet(spec: NetSpec, registry: DeviceRegistry | undefined, ctx: Omit<DeviceContext, "index">, tunnel?: NetTunnel): NetStack | undefined {
+export function buildNet(spec: NetSpec, registry: DeviceRegistry | undefined, ctx: Omit<DeviceContext, "index">, tunnel?: NetTunnel, netPolicy?: NetPolicy): NetStack | undefined {
 	checkVersion(spec, "net");
 	const make = registry?.backends[spec.backend.kind] as ((s: NetBackendSpec, c: DeviceContext) => NetBackend) | undefined;
 	try {
@@ -278,7 +279,8 @@ export function buildNet(spec: NetSpec, registry: DeviceRegistry | undefined, ct
 		if (spec.tailscale && !tunnel) throw new BootError("support", "net.tailscale: this platform cannot load the Tailscale client (Platform.tailscale)");
 		const inner = make(spec.backend, { ...ctx, index: 0 });
 		const routes = spec.backend.kind === "wisp" ? spec.backend.routes : undefined;
-		const backend = routes && Object.keys(routes).length ? fetchRoutes(inner, routes, { log: ctx.log }) : inner;
+		const routed = routes && Object.keys(routes).length ? fetchRoutes(inner, routes, { log: ctx.log }) : inner;
+		const backend = netPolicy ? policyBackend(routed, netPolicy, { connectByName: true, gateLookup: true, log: ctx.log }) : routed;
 		return new NetStack({ backend, tunnel, hostLoopback: spec.hostLoopback, mtu: spec.mtu, mac: spec.mac, log: ctx.log });
 	} catch (e) {
 		if (!spec.optional) throw e;

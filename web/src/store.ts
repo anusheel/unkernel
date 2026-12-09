@@ -17,8 +17,9 @@ export type CheckResult = "pass" | "fail" | "warn" | "info";
  * distro, storage, network, display, desktop, session, keys and about; System has
  * status, env, log and errors. guest, the old dialog's Guest tab, is an alias of storage.
  */
-export type Tab = "status" | "env" | "log" | "errors" | "keys" | "guest"
+export type BuiltinTab = "status" | "env" | "log" | "errors" | "keys" | "guest"
 	| "boot" | "distro" | "storage" | "network" | "display" | "serial" | "bluetooth" | "usb" | "desktop" | "session" | "about";
+export type Tab = BuiltinTab | `policy:${string}`;
 
 export interface Check { id: string; label: string; r: CheckResult; value: string; note: string }
 

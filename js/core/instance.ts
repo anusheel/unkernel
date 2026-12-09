@@ -31,6 +31,7 @@ import { inlineGpuLink, VirglGpuBackend } from "./gl-gpu.ts";
 import { Kernel, bundledBoot, moduleIsMemory64, type ExitResult, type KernelStats, type MemoryStage, type NetDevice } from "./kernel.ts";
 import { BootError, kernelFetchOf, loadBytes, loadKernelModule, type BytesSource, type DownloadProgress, type FetchInit, type KernelSource } from "./load.ts";
 import { NetStack, type NetBackend, type NetStats, type NetTunnel } from "./net.ts";
+import { policyBackend, type NetPolicy } from "./net-policy.ts";
 import type { TailscaleClient, TailscaleEvent } from "./tailscale/client.ts";
 import { buildNet, isNetSpec, startTailscale, type DeviceRegistry, type DiskSpec, type NetSpec, type SkippedDisk } from "./devices.ts";
 import { openDisks, type DistroInfo, type DistroSource } from "./distro.ts";
@@ -180,6 +181,12 @@ export interface CreateKernelOptions {
 	onTailscale?: (event: TailscaleEvent) => void;
 	/** @internal A tunnel for a `net` spec (a kernel worker's RemoteTunnel, whose Tailscale node runs on the owner). */
 	netTunnel?: NetTunnel;
+	/**
+	 * Optional outbound guest connection policy (net-policy.ts policyBackend()):
+	 * sniffs TLS ClientHello SNI on :443 and HTTP Host on :80 in both inline
+	 * and worker modes before allowing or resetting guest TCP/UDP flows.
+	 */
+	netPolicy?: NetPolicy;
 	/** A disk built from a spec failed to save a flush (e.g. QuotaExceededError; the guest gets EIO for it). */
 	onDiskError?: (index: number, error: unknown) => void;
 	/**
@@ -1322,8 +1329,8 @@ export async function createKernelOn(platform: Platform, opts: CreateKernelOptio
 	let net: NetDevice | undefined;
 	try {
 		if (isNetSpec(opts.net) && opts.net.tailscale && !opts.netTunnel) tailscale = await startTailscale(platform.tailscale, opts.net.tailscale, opts.onTailscale, log);
-		net = !opts.net ? undefined : isNetSpec(opts.net) ? buildNet(opts.net, platform.devices, devCtx, opts.netTunnel ?? tailscale)
-			: isBackend(opts.net) ? new NetStack({ backend: opts.net, log: opts.log }) : opts.net;
+		net = !opts.net ? undefined : isNetSpec(opts.net) ? buildNet(opts.net, platform.devices, devCtx, opts.netTunnel ?? tailscale, opts.netPolicy)
+			: isBackend(opts.net) ? new NetStack({ backend: opts.netPolicy ? policyBackend(opts.net, opts.netPolicy, { connectByName: true, gateLookup: true, log: opts.log }) : opts.net, log: opts.log }) : opts.net;
 	} catch (e) {
 		void tailscale?.close();
 		throw e;

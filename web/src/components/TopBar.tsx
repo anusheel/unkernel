@@ -69,8 +69,9 @@
 // A press on the bar never moves the keyboard focus (the terminal keeps it).
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { windowDetail } from "../appwindows.ts";
-import { toggleSection, useFocusedSection } from "../sysapps.ts";
-import { keyFor, type CommandId } from "../keys.ts";
+import { openSettings, toggleSection, useFocusedSection } from "../sysapps.ts";
+import { APPLE, keyFor, type CommandId } from "../keys.ts";
+import { toggleSpotlight, usePolicySnapshot, usePolicyUi } from "../policy-ui.ts";
 import { useStore } from "../store.ts";
 import { windowItems } from "../winmenu.tsx";
 import { dockHides, useWm, type WmWindow } from "../wm.ts";
@@ -88,7 +89,7 @@ import { TransfersItem, TransfersPanel } from "./applets/Transfers.tsx";
 import { UsbItem, UsbPanel } from "./applets/Usb.tsx";
 import { BootSlot } from "./BootIndicator.tsx";
 import { ControlCenter, type CcClose, type PopoverProps } from "./ControlCenter.tsx";
-import { ControlIcon, ErrIcon, Mark, MetaIcon } from "./icons.tsx";
+import { ControlIcon, ErrIcon, Mark, MetaIcon, SearchIcon } from "./icons.tsx";
 import { KeyHint, withKey } from "./KeyHint.tsx";
 import { Menu, type MenuClose, type MenuEntry } from "./Menu.tsx";
 
@@ -300,6 +301,9 @@ export function TopBar() {
 	const appItems = (w: WmWindow) => (): MenuEntry[] => windowItems(w.id) ?? [];
 
 	const app = win && appOf(win);
+	const vfsPreview = usePolicyUi((s) => s.vfsPreview);
+	const spotlightOpen = usePolicyUi((s) => s.spotlightOpen);
+	const spotlightPolicy = usePolicySnapshot().policies.find((p) => p.id === "spotlight");
 
 	return (
 		<header id="topbar" ref={bar} data-dark={dark || undefined} aria-label="Menu bar">
@@ -318,6 +322,27 @@ export function TopBar() {
 			<div role="group" aria-label="Status" className="tb-right"
 				onPointerOver={(e) => { if (e.pointerType === "mouse") hover(itemView(e.target)); }}
 				onPointerLeave={(e) => { if (e.pointerType === "mouse") hover(null); }}>
+				{vfsPreview && (
+					<span id="tb-vfs-badge" title="Preview VFS (open in Chrome 137+ for full Linux 7.x Wasm kernel)"
+						className="hidden items-center gap-1 rounded-full border border-warn/40 bg-warn/15 px-2 py-0.5 font-sans text-[11px] font-medium text-warn lg:inline-flex">
+						Preview VFS (open in Chrome 137+ for full Linux 7.x Wasm kernel)
+					</span>
+				)}
+				<button id="tb-policies" type="button" title="System Settings: OS Prompt Policies (/etc/policy/*.prompt)"
+					onMouseDown={(e) => e.preventDefault()} onClick={() => openSettings()}
+					className="tb-btn hidden gap-1 px-2 text-[12px] sm:inline-flex">
+					<span className="text-ok">✦</span>
+					<span>Policies</span>
+				</button>
+				<button id="tb-spotlight" type="button" title={`Open Desktop Spotlight (${APPLE ? "⌘K" : "Ctrl+Shift+K"})`}
+					aria-pressed={spotlightOpen}
+					onMouseDown={(e) => e.preventDefault()} onClick={() => toggleSpotlight()}
+					className="tb-btn gap-1.5 px-2 text-[12px]">
+					<SearchIcon size={13} />
+					<span className="font-medium">Spotlight</span>
+					<kbd className="rounded bg-ink/12 px-1 py-0.2 font-mono text-[10.5px] opacity-80">{APPLE ? "⌘K" : "^⇧K"}</kbd>
+					{spotlightPolicy?.mode === "on" && <span className="size-1.5 rounded-full bg-warn" title="Binary ON unfiltered" />}
+				</button>
 				{(errors > 0 || section === "errors") && (
 					<BarButton id="tb-errors" title="Errors" cmd="errors" label={`Errors: ${errors}`} on={section === "errors"} className="text-err!" onClick={() => toggleSection("errors")}>
 						<ErrIcon size={16} />{errors > 0 && <span className="font-mono text-[12px]">{errors}</span>}

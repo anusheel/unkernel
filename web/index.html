@@ -124,7 +124,7 @@
 		// The desktop theme (src/themes/index.ts): ?desktop=, else the preference, else its DEFAULT_THEME.
 		const ua = navigator.userAgent;
 		const d = new URLSearchParams(location.search).get("desktop") || localStorage.getItem("kw.desktop-theme")
-			|| (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Android/.test(ua) ? "android" : "kde");
+			|| (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Android/.test(ua) ? "android" : "unkernel");
 		if (/^[a-z0-9-]+$/.test(d)) root.setAttribute("data-desktop", d);
 		const t = localStorage.getItem("kw.termtheme");
 		root.setAttribute("data-term-theme", t === "light" || t === "dark" ? t : theme);
