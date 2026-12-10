@@ -14,6 +14,7 @@ import { App } from "./components/App.tsx";
 import { readConfig } from "./config.ts";
 import { initDrop } from "./drop.ts";
 import { KW } from "./kw.ts";
+import { startVfsPreviewMode } from "./policy-ui.ts";
 import { previewEscape } from "./preview.ts";
 import { checkSupport } from "./sdk.ts";
 import { initTheme } from "./themes/index.ts";
@@ -81,9 +82,15 @@ async function preflight(): Promise<boolean> {
 	ui.check("ua", "User agent", "info", "", navigator.userAgent);
 
 	const s = await checkSupport();
+	const forceVfs = new URLSearchParams(location.search).get("vfs") === "1";
 	if (cfg.simulate.includes("nojspi")) {
 		s.jspi = false;
 		s.problems = ["simulated failure (?simulate=nojspi): WebAssembly.Suspending is not defined (no JSPI)"];
+	}
+	if (forceVfs || (!s.jspi && !cfg.simulate.includes("nojspi"))) {
+		ui.check("jspi", "JSPI", "warn", "no (Preview VFS)", "Running Interactive VFS Preview Mode; open in Chrome/Edge 137+ for the full Linux 7.x Wasm kernel");
+		void startVfsPreviewMode(s.problems.join("; ") || "WebAssembly JSPI unavailable");
+		return false;
 	}
 	need("wasm", "WebAssembly", s.wasm, "WebAssembly is unavailable (disabled by policy or a very old browser)", "WebAssembly unavailable");
 	need("bigint", "BigInt", s.bigint, "BigInt is required for 64-bit WebAssembly values", "Browser too old");

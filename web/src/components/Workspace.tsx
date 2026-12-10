@@ -28,8 +28,10 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { terminalAppMeta } from "../appwindows.ts";
 import { KW } from "../kw.ts";
+import { isDesktopMode } from "../policy-ui.ts";
+import { appWinId, openSettings } from "../sysapps.ts";
 import { closeTerminalWindow } from "../terminals.ts";
-import { configureTerminals, openConsoleWindow } from "../termtabs.ts";
+import { CONSOLE_WIN, configureTerminals, openConsoleWindow } from "../termtabs.ts";
 import { isVisible, useWm, wm } from "../wm.ts";
 import { drawn, useWmFx } from "../wmfx.ts";
 import { WaylandOutput } from "./WaylandOutput.tsx";
@@ -54,7 +56,7 @@ function openConsole(): void {
 	const h = Math.round(Math.max(420, (innerHeight - 64) * 0.84));
 	openConsoleWindow(el, { w, h }); // once: a hot reload of this module keeps the window and its #term
 }
-openConsole();
+if (isDesktopMode()) openConsole();
 KW.wm = wm;
 
 const compactQuery = () => matchMedia(`(max-width: ${COMPACT_PX - 0.02}px)`);
@@ -69,6 +71,8 @@ export function useCompact(): boolean {
 	return !!KW.config?.mobile || narrow;
 }
 
+let heroArranged = false;
+
 export function Workspace() {
 	const s = useWm((st) => st);
 	const fx = useWmFx();
@@ -76,9 +80,28 @@ export function Workspace() {
 	const ref = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => wm.setCompact(compact), [compact]);
 	useLayoutEffect(() => {
-		wm.attachWorkspace(ref.current);
+		const el = ref.current;
+		wm.attachWorkspace(el);
+		if (!heroArranged && el) {
+			heroArranged = true;
+			const params = new URLSearchParams(location.search);
+			if (!params.has("showcase") && params.get("settings") !== "0") {
+				openSettings();
+				const settingsId = appWinId("settings");
+				const areaW = el.clientWidth || innerWidth;
+				const areaH = el.clientHeight || Math.max(520, innerHeight - 90);
+				if (!compact && areaW >= 960) {
+					const leftW = Math.round((areaW - 48) * 0.57);
+					const rightW = Math.max(400, areaW - 48 - leftW);
+					const winH = Math.max(460, areaH - 28);
+					wm.resize(settingsId, { x: 16, y: 14, w: leftW, h: winH });
+					wm.resize(CONSOLE_WIN, { x: 16 + leftW + 16, y: 14, w: rightW, h: winH });
+					wm.focus(settingsId);
+				}
+			}
+		}
 		return () => wm.attachWorkspace(null);
-	}, []);
+	}, [compact]);
 	return (
 		<div id="workspace" ref={ref} className="absolute isolate top-[calc(var(--st)+var(--tb-space,0px))] right-(--sr) bottom-0 left-(--sl)">
 			{s.compact && <WallpaperCredit />}

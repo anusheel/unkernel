@@ -118,6 +118,10 @@ export interface KWGlobal {
 	wayland?: typeof import("./wayland.ts").waylandApi;
 	/** The guest preview's Browser window (preview.ts): open(port) opens or focuses it there (false: not a port), close(), and the /vm/ URL of a guest port. */
 	preview?: { open(port?: number | string): boolean; close(): void; url(port: number, path?: string): string };
+	/** The running kernel handle (KernelInstance or WorkerKernel), once booted. */
+	vm?: KernelHandle;
+	/** Prompt-as-an-OS-Setting policy engine (/etc/policy/*.prompt). */
+	policy?: import("./sdk.ts").PolicyEngine;
 	[key: string]: unknown;
 }
 

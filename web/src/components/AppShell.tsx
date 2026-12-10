@@ -36,8 +36,10 @@ export interface SectionDef {
 	id: Tab;
 	name: string;
 	icon: ReactNode;
-	/** A count after the name (System's errors), with its element id. */
-	badge?: { text: string; id?: string; tone?: "err" };
+	/** Optional sidebar group heading shown above the first item of that group. */
+	group?: string;
+	/** A count or mode tag after the name (System's errors, Policy mode), with its element id. */
+	badge?: { text: string; id?: string; tone?: "err" | "ok" | "warn" };
 	/** A line under the heading. */
 	desc?: ReactNode;
 	/** It has changes not applied yet (Settings: options that take a reboot): a dot after the name. */
@@ -108,18 +110,30 @@ export function AppShell({ app, label, sections, render, footer }: {
 				drawer.current.collapsed = collapsed;
 				return (
 					<div ref={list} role="tablist" aria-label={`${label} sections`} aria-orientation="vertical" onKeyDown={onKey}
-						className={`tabs flex min-h-0 flex-col gap-1 overflow-y-auto p-2 select-none ${collapsed ? "flex-1" : "w-48 flex-none border-r border-line bg-surface"}`}>
-						{sections.map((s) => {
+						className={`tabs flex min-h-0 flex-col gap-1 overflow-y-auto p-2 select-none ${collapsed ? "flex-1" : "w-54 flex-none border-r border-line bg-surface"}`}>
+						{sections.map((s, idx) => {
 							const on = s.id === section;
+							const showGroup = s.group && s.group !== sections[idx - 1]?.group;
 							return (
-								<button key={s.id} id={`tab-${s.id}`} type="button" role="tab" data-tab={s.id} aria-selected={on} aria-controls={`pane-${s.id}`}
-									tabIndex={on ? 0 : -1} onClick={() => { selectSection(s.id); close(); }}
-									className={`flex flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg aria-selected:bg-ink/10 aria-selected:text-fg pointer-coarse:h-11 ${collapsed ? "h-9" : "h-8"}`}>
-									<span className="flex flex-none opacity-80">{s.icon}</span>
-									<span className="min-w-0 flex-1 truncate">{s.name}</span>
-									{s.changed && <><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warn" /><span className="sr-only">, changed</span></>}
-									{s.badge && <span id={s.badge.id} className={`font-mono text-[11.5px] tabular-nums ${s.badge.tone === "err" ? "text-err" : ""}`}>{s.badge.text}</span>}
-								</button>
+								<div key={s.id} className="contents">
+									{showGroup && (
+										<div className={`px-2.5 pb-0.5 font-sans text-[10.5px] font-semibold tracking-wider text-faint uppercase ${idx > 0 ? "mt-2.5 border-t border-line pt-2.5" : "pt-1"}`}>
+											{s.group}
+										</div>
+									)}
+									<button id={`tab-${s.id}`} type="button" role="tab" data-tab={s.id} aria-selected={on} aria-controls={`pane-${s.id}`}
+										tabIndex={on ? 0 : -1} onClick={() => { selectSection(s.id); close(); }}
+										className={`flex flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg aria-selected:bg-ink/10 aria-selected:text-fg pointer-coarse:h-11 ${collapsed ? "h-9" : "h-8"}`}>
+										<span className="flex flex-none opacity-80">{s.icon}</span>
+										<span className="min-w-0 flex-1 truncate">{s.name}</span>
+										{s.changed && <><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warn" /><span className="sr-only">, changed</span></>}
+										{s.badge && (
+											<span id={s.badge.id} className={`font-mono text-[10.5px] tabular-nums ${s.badge.tone === "err" ? "text-err" : s.badge.tone === "ok" ? "text-ok" : s.badge.tone === "warn" ? "text-warn" : "text-faint"}`}>
+												{s.badge.text}
+											</span>
+										)}
+									</button>
+								</div>
 							);
 						})}
 					</div>
@@ -134,8 +148,8 @@ export function AppShell({ app, label, sections, render, footer }: {
 							<section key={s.id} id={`pane-${s.id}`} data-pane={s.id} role="tabpanel" aria-labelledby={`pane-${s.id}-title`} hidden={s.id !== section}
 								className={`font-mono text-[12.5px] ${collapsed ? "px-4 pt-4 pb-5" : "px-6 pt-5 pb-6"}`}>
 								<h2 id={`pane-${s.id}-title`} className={collapsed ? "sr-only" : "font-sans text-[17px] font-semibold tracking-tight text-fg"}>{s.name}</h2>
-								{s.desc && <p className={`font-sans text-[12.5px] text-faint ${collapsed ? "" : "mt-1"}`}>{s.desc}</p>}
-								<div className={s.desc || !collapsed ? "mt-4" : ""}>{render(s.id, body)}</div>
+								{s.desc && <p className={`font-sans text-[12.5px] text-faint ${collapsed ? (s.id.startsWith("policy:") ? "hidden" : "") : "mt-1"}`}>{s.desc}</p>}
+								<div className={s.id.startsWith("policy:") && collapsed ? "" : s.desc || !collapsed ? "mt-4" : ""}>{render(s.id, body)}</div>
 							</section>
 						))}
 					</div>

@@ -39,16 +39,17 @@ import { ActivityIcon, SysIcon } from "./components/icons.tsx";
 import { hideDisplay } from "./display.ts";
 import { inBars } from "./focus.ts";
 import { KW } from "./kw.ts";
-import { createStore, type Tab } from "./store.ts";
+import { createStore, type BuiltinTab, type Tab } from "./store.ts";
 import { isVisible, useWm, wm, wm$ } from "./wm.ts";
 
 export type AppId = "settings" | "system";
 
-export const SECTION_APP: Record<Tab, AppId> = {
+export const SECTION_APP: Record<BuiltinTab, AppId> = {
 	boot: "settings", distro: "settings", storage: "settings", network: "settings", display: "settings", serial: "settings", bluetooth: "settings", usb: "settings", desktop: "settings", session: "settings",
 	keys: "settings", about: "settings", guest: "settings",
 	status: "system", env: "system", log: "system", errors: "system",
 };
+const appForSection = (t: Tab): AppId => (t.startsWith("policy:") ? "settings" : SECTION_APP[t as BuiltinTab] ?? "settings");
 /** The two apps' descriptors (their windows' wm.ts meta, and their launcher entries': apps/system/). */
 export const SETTINGS: AppMeta = { id: "settings", title: "Settings", glyph: SysIcon, cmd: "settings" };
 export const SYSTEM: AppMeta = { id: "system", title: "System", glyph: ActivityIcon, cmd: "system" };
@@ -57,11 +58,28 @@ const META: Record<AppId, AppMeta> = { settings: SETTINGS, system: SYSTEM };
 const ALIAS: Partial<Record<Tab, Tab>> = { guest: "storage" };
 const resolve = (t: Tab): Tab => ALIAS[t] ?? t;
 
+const POLICY_ALIASES: Readonly<Record<string, string>> = {
+	sleep: "auto-sleep", "9-5": "internet", agent: "agent-net", sandbox: "agent-net", rm: "rm-guard", delete: "rm-guard", notifications: "focus",
+};
+export function resolvePolicyId(raw: string | null | undefined): string {
+	const p = raw?.trim().toLowerCase() ?? "";
+	if (!p) return "spotlight";
+	return POLICY_ALIASES[p] ?? p;
+}
+
+function initialSettingsTab(): Tab {
+	if (typeof location !== "undefined") {
+		const p = new URLSearchParams(location.search).get("policy");
+		if (p?.trim()) return `policy:${resolvePolicyId(p)}`;
+	}
+	return "policy:spotlight";
+}
+
 /** The section a first open shows. */
-const FIRST: Record<AppId, Tab> = { settings: "boot", system: "status" };
+const FIRST: Record<AppId, Tab> = { settings: initialSettingsTab(), system: "status" };
 /** A first open's size (cascaded like any window; maximized in compact mode). */
 const SIZE: Record<AppId, { w: number; h: number; minW: number; minH: number }> = {
-	settings: { w: 860, h: 620, minW: 340, minH: 320 },
+	settings: { w: 840, h: 740, minW: 340, minH: 320 },
 	system: { w: 820, h: 580, minW: 340, minH: 300 },
 };
 
@@ -125,7 +143,7 @@ function onFocus(app: AppId): void {
 /** Open (or show and focus) the app that has this section, on it; in any state of the machine. */
 export function openSection(section?: Tab): void {
 	if (section) section = resolve(section);
-	const app = section ? SECTION_APP[section] : "system";
+	const app = section ? appForSection(section) : "system";
 	const id = appWinId(app);
 	if (wm.focused() !== id) {
 		const a = document.activeElement as HTMLElement | null;
@@ -170,7 +188,7 @@ export function focusedApp(): AppId | null {
 /** The top bar's Errors: close the app when that section is the one focused, else open it there. */
 export function toggleSection(section: Tab): void {
 	section = resolve(section);
-	const app = SECTION_APP[section];
+	const app = appForSection(section);
 	if (focusedApp() === app && apps$.get()[app] === section) closeApp(app);
 	else openSection(section);
 }
@@ -178,7 +196,7 @@ export function toggleSection(section: Tab): void {
 /** Select a section of an app that is open (its own navigation). */
 export function selectSection(section: Tab): void {
 	section = resolve(section);
-	const app = SECTION_APP[section];
+	const app = appForSection(section);
 	if (apps$.get()[app] !== section) apps$.set({ [app]: section });
 }
 

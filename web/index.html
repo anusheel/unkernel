@@ -123,8 +123,9 @@
 		document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').setAttribute("content", theme === "light" ? "default" : "black");
 		// The desktop theme (src/themes/index.ts): ?desktop=, else the preference, else its DEFAULT_THEME.
 		const ua = navigator.userAgent;
-		const d = new URLSearchParams(location.search).get("desktop") || localStorage.getItem("kw.desktop-theme")
-			|| (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Android/.test(ua) ? "android" : "kde");
+		const rawDesktop = new URLSearchParams(location.search).get("desktop");
+		const d = (rawDesktop && rawDesktop !== "0" && rawDesktop !== "1" ? rawDesktop : null) || localStorage.getItem("kw.desktop-theme")
+			|| (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Android/.test(ua) ? "android" : "unkernel");
 		if (/^[a-z0-9-]+$/.test(d)) root.setAttribute("data-desktop", d);
 		const t = localStorage.getItem("kw.termtheme");
 		root.setAttribute("data-term-theme", t === "light" || t === "dark" ? t : theme);

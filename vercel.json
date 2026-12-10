@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "pnpm install",
+  "buildCommand": "KW_KERNEL_RELEASE=v0.3.0-261208-e33fa0c pnpm -C web build && rm -rf .vercel/output && mkdir -p .vercel && cp -a web/.vercel/output .vercel/output"
+}

@@ -36,6 +36,8 @@ import { useStore, type Options as Opts } from "../store.ts";
 import { autoFont } from "../ui.ts";
 import { chooseExitNode } from "../tailscale.ts";
 import { THEMES, setTheme, useTheme } from "../themes/index.ts";
+import { policyEngine, usePolicySnapshot } from "../policy-ui.ts";
+import { selectSection } from "../sysapps.ts";
 import { StorageQuota, useStorageEstimate } from "./StorageQuota.tsx";
 
 /** A field changed: the store's option of its name, or the font size (applied at once). */
@@ -61,12 +63,20 @@ function openStop(t: HTMLInputElement, i: number): number {
 	return i;
 }
 
-const pick = (name: string, v: string) => (name === "font" ? KW.ui!.setFont(v)
-	: name === "tsexit" ? chooseExitNode(v)
-	: name === "theme" ? KW.ui!.setTheme(v)
-	: name === "termtheme" ? KW.ui!.setTermTheme(v)
-	: name === "termglass" ? KW.ui!.setTermGlass(v)
-	: KW.ui!.setOption(name as keyof Opts, v as never));
+function pick(name: string, v: string) {
+	if (name === "font") { KW.ui!.setFont(v); return; }
+	if (name === "tsexit") { chooseExitNode(v); return; }
+	if (name === "theme") { KW.ui!.setTheme(v); return; }
+	if (name === "termtheme") { KW.ui!.setTermTheme(v); return; }
+	if (name === "termglass") { KW.ui!.setTermGlass(v); return; }
+	KW.ui!.setOption(name as keyof Opts, v as never);
+	if (name === "net") {
+		if (v === "off") void policyEngine.setMode("internet", "off");
+		else if (v === "default") void policyEngine.setMode("internet", "on");
+	} else if (name === "autosuspend") {
+		void policyEngine.setMode("auto-sleep", v === "0" ? "off" : "on");
+	}
+}
 type FieldName = keyof Opts | "theme" | "termtheme" | "termglass";
 
 export function Field({ label, wide, hidden, id, children }: { label: string; wide?: boolean; hidden?: boolean; id?: string; children: ReactNode }) {
@@ -414,21 +424,46 @@ function DiskSize({ value, min, max, disabled, note, onLive }: { value: number; 
 	);
 }
 
-/** Network: Wisp (the default servers or custom ones) or none. */
+/** Network: Wisp (All Sites, custom servers, or Prompt via /etc/policy/internet.prompt) or Off. */
 export function NetworkOptions() {
+	const cfg = KW.config;
 	const o = useStore((s) => s.options);
+	const internetPolicy = usePolicySnapshot().policies.find((p) => p.id === "internet");
+	const netPolicyMode = internetPolicy?.mode ?? "prompt";
+	const activeChoice = o.net === "custom" ? "custom"
+		: (o.net === "off" || netPolicyMode === "off") ? "off"
+		: netPolicyMode === "prompt" ? "prompt" : "default";
+
 	return (
 		<OptionsForm>
 			<fieldset className="flex flex-col gap-1.5">
 				<legend className="mb-1.5 text-[11.5px] text-faint">Network</legend>
 				<div className="flex flex-wrap gap-x-5 gap-y-1" role="radiogroup" id="opt-net">
-					<Radio id="opt-net-default" name="net" value="default" current={o.net} label="Wisp" />
-					<Radio id="opt-net-custom" name="net" value="custom" current={o.net} label="Wisp, custom servers" />
-					<Radio id="opt-net-off" name="net" value="off" current={o.net} label="Off" />
+					<Radio id="opt-net-default" name="net" value="default" current={activeChoice} label="Wisp (All Sites)" />
+					<Radio id="opt-net-prompt" value="prompt" current={activeChoice} label="Prompt"
+						onPick={() => {
+							if (o.net !== "default") KW.ui!.setOption("net", "default");
+							void policyEngine.setMode("internet", "prompt");
+						}} />
+					<Radio id="opt-net-custom" name="net" value="custom" current={activeChoice} label="Wisp, custom servers" />
+					<Radio id="opt-net-off" name="net" value="off" current={activeChoice} label="Off" />
 				</div>
 			</fieldset>
-			{o.net === "default" && (
-				<small className="text-[11.5px] text-faint">Through {__KW_WISP__.length ? "this page's" : "this project's"} Wisp server, which sees the guest's connections.</small>
+			{!cfg.net && activeChoice !== "off" && (
+				<p id="opt-net-reboot-note" className="text-[11.5px] text-warn">
+					This session booted with network disabled (no eth0 device). Reboot to attach eth0.
+				</p>
+			)}
+			{activeChoice === "prompt" && internetPolicy && (
+				<div className="flex flex-wrap items-baseline justify-between gap-3 text-[11.5px] text-faint">
+					<span className="min-w-0 flex-1 truncate">/etc/policy/internet.prompt: <span className="text-muted">"{internetPolicy.prompt}"</span></span>
+					<button type="button" id="opt-net-open-policy" onClick={() => selectSection("policy:internet")} className="btn btn-sm">
+						Edit Internet &amp; 9-5
+					</button>
+				</div>
+			)}
+			{activeChoice === "default" && (
+				<small className="text-[11.5px] text-faint">Through this server's built-in Wisp relay (/wisp/), allowing all sites unfiltered.</small>
 			)}
 			<Field label="Wisp servers (comma-separated)" wide id="opt-wisp-row" hidden={o.net !== "custom"}>
 				<input id="opt-wisp" name="wisp" type="text" inputMode="url" placeholder="wss://wisp.example.com/" autoCapitalize="off" autoComplete="off" spellCheck={false}
@@ -466,12 +501,14 @@ export function DisplayOptions() {
 	);
 }
 
-/** Session: suspending in the background, and asking before the tab closes. */
+/** Session: suspending in the background (timers or Prompt via /etc/policy/auto-sleep.prompt), and asking before the tab closes. */
 export function SessionOptions() {
 	const cfg = KW.config;
 	const o = useStore((s) => s.options);
-	// Suspend in the background: the choices, a ?autosuspend= of other seconds, this device's default marked.
+	const sleepPolicy = usePolicySnapshot().policies.find((p) => p.id === "auto-sleep");
+	const inPromptMode = sleepPolicy?.mode === "prompt";
 	const autoValues = [...new Set([...AUTO_SUSPEND_CHOICES, cfg.autosuspendParam])];
+	const currentVal = inPromptMode ? "prompt" : sleepPolicy?.mode === "off" ? "0" : (o.autosuspend === "0" ? "30" : o.autosuspend);
 	const autoNote = `When the tab has been hidden that long, a system you have used since it booted is saved as with Suspend and paused; shown again, it goes on where it was (or, if the browser dropped the page meanwhile, resumes from the saved session). Default: ${autoSuspendLabel(cfg.autosuspendDefault).toLowerCase()} ${cfg.mobile ? "on phones and tablets, which may drop a background tab at any time" : "on desktops, where a background tab keeps running"}.`;
 	return (
 		<OptionsForm>
@@ -479,11 +516,22 @@ export function SessionOptions() {
 				<legend className="mb-1.5 text-[11.5px] text-faint">Suspend in the background</legend>
 				<div className="flex flex-wrap gap-x-5 gap-y-1" role="radiogroup" id="opt-autosuspend">
 					{autoValues.map((v) => (
-						<Radio key={v} id={`opt-autosuspend-${v}`} name="autosuspend" value={v} current={o.autosuspend}
+						<Radio key={v} id={`opt-autosuspend-${v}`} name="autosuspend" value={v} current={currentVal}
 							label={`${autoSuspendLabel(v)}${v === cfg.autosuspendDefault ? " (default)" : ""}`} />
 					))}
+					<Radio id="opt-autosuspend-prompt" value="prompt" current={currentVal} label="Prompt"
+						onPick={() => void policyEngine.setMode("auto-sleep", "prompt")} />
 				</div>
-				<small id="opt-autosuspend-note" className="text-[11.5px] text-faint">{autoNote}</small>
+				{inPromptMode && sleepPolicy ? (
+					<div className="flex flex-wrap items-baseline justify-between gap-3 text-[11.5px] text-faint">
+						<span className="min-w-0 flex-1 truncate">/etc/policy/auto-sleep.prompt: <span className="text-muted">"{sleepPolicy.prompt}"</span></span>
+						<button type="button" id="opt-autosuspend-open-policy" onClick={() => selectSection("policy:auto-sleep")} className="btn btn-sm">
+							Edit Auto-Sleep
+						</button>
+					</div>
+				) : (
+					<small id="opt-autosuspend-note" className="text-[11.5px] text-faint">{autoNote}</small>
+				)}
 			</fieldset>
 			<Checks>
 				<Check id="opt-askleave" name="askleave" on="on" off="off" value={o.askleave} label="Ask before closing" note="while a system you used runs" />

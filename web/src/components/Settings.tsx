@@ -46,27 +46,29 @@ import { ui$, useStore, type Tab } from "../store.ts";
 import { exitPending } from "../tailscale.ts";
 import { AboutInfo } from "./About.tsx";
 import { AppShell, H3, K, useSection, type SectionDef } from "./AppShell.tsx";
-import { useAppVisible } from "../sysapps.ts";
+import { selectSection, useAppVisible } from "../sysapps.ts";
+import { usePolicySnapshot } from "../policy-ui.ts";
 import { KEYMAP_AUTO, layoutName, loadKeymapChoices, setKeymapChoice, useKeymap } from "../wayland/keymap.ts";
 import { Keyboard } from "./KeysHud.tsx";
 import { DesktopSettings } from "./DesktopSettings.tsx";
 import { BluetoothIcon, DiskIcon, DisplayIcon, KeysIcon, LayersIcon, MemIcon, PauseIcon, PlugIcon, PreviewIcon, Triangle, UsbIcon, WallpaperIcon } from "./icons.tsx";
 import { DisplayOptions, DistroOptions, FontSize, MachineOptions, NetworkOptions, SessionOptions, StorageOptions, TermGlass, TermTheme } from "./Options.tsx";
+import { NewPolicyPane, PolicyPane, buildPolicySections } from "./PolicySettings.tsx";
 import { TailscaleSettings } from "./TailscaleSettings.tsx";
 
-const SECTIONS: SectionDef[] = [
-	{ id: "boot", name: "Machine", icon: <MemIcon size={14} />, desc: "The virtual machine and the kernel. Applied when you reboot." },
-	{ id: "distro", name: "Distro", icon: <LayersIcon />, desc: "The root file system the guest boots. Applied when you reboot." },
-	{ id: "storage", name: "Storage", icon: <DiskIcon size={14} />, desc: "The data disk: /data and your changes to the root, kept in this browser." },
-	{ id: "network", name: "Network", icon: <PreviewIcon size={14} />, desc: "The guest's internet, and its web servers in a browser window." },
-	{ id: "display", name: "Display and sound", icon: <DisplayIcon size={14} />, desc: "The guest's devices (applied when you reboot), and the terminal's font and colours (at once)." },
-	{ id: "serial", name: "Serial ports", icon: <PlugIcon />, desc: "This browser's serial devices as the guest's /dev/ttyACM ports. Applied at once." },
-	{ id: "bluetooth", name: "Bluetooth", icon: <BluetoothIcon />, desc: "The guest's Bluetooth adapter, and the devices it can find. Applied at once." },
-	{ id: "usb", name: "USB devices", icon: <UsbIcon />, desc: "This browser's USB devices on the guest's USB ports. Applied at once." },
-	{ id: "desktop", name: "Desktop", icon: <WallpaperIcon size={14} />, desc: "The desktop, the theme and the wallpaper. Applied at once." },
-	{ id: "session", name: "Session", icon: <PauseIcon size={14} />, desc: "Saving the running system when the tab is hidden or closed." },
-	{ id: "keys", name: "Keyboard", icon: <KeysIcon />, desc: <>Shortcuts work anywhere: {PREFIX}, then a key.</> },
-	{ id: "about", name: "About", icon: <Triangle size={12} /> },
+const SYSTEM_SECTIONS: SectionDef[] = [
+	{ id: "boot", group: "System & VM", name: "Machine", icon: <MemIcon size={14} />, desc: "The virtual machine and the kernel. Applied when you reboot." },
+	{ id: "distro", group: "System & VM", name: "Distro", icon: <LayersIcon />, desc: "The root file system the guest boots. Applied when you reboot." },
+	{ id: "storage", group: "System & VM", name: "Storage", icon: <DiskIcon size={14} />, desc: "The data disk: /data and your changes to the root, kept in this browser." },
+	{ id: "network", group: "System & VM", name: "Network", icon: <PreviewIcon size={14} />, desc: "The guest's internet, and its web servers in a browser window." },
+	{ id: "display", group: "System & VM", name: "Display and sound", icon: <DisplayIcon size={14} />, desc: "The guest's devices (applied when you reboot), and the terminal's font and colours (at once)." },
+	{ id: "serial", group: "System & VM", name: "Serial ports", icon: <PlugIcon />, desc: "This browser's serial devices as the guest's /dev/ttyACM ports. Applied at once." },
+	{ id: "bluetooth", group: "System & VM", name: "Bluetooth", icon: <BluetoothIcon />, desc: "The guest's Bluetooth adapter, and the devices it can find. Applied at once." },
+	{ id: "usb", group: "System & VM", name: "USB devices", icon: <UsbIcon />, desc: "This browser's USB devices on the guest's USB ports. Applied at once." },
+	{ id: "desktop", group: "System & VM", name: "Desktop", icon: <WallpaperIcon size={14} />, desc: "The desktop, the theme and the wallpaper. Applied at once." },
+	{ id: "session", group: "System & VM", name: "Session", icon: <PauseIcon size={14} />, desc: "Saving the running system when the tab is hidden or closed." },
+	{ id: "keys", group: "System & VM", name: "Keyboard", icon: <KeysIcon />, desc: <>Shortcuts work anywhere: {PREFIX}, then a key.</> },
+	{ id: "about", group: "System & VM", name: "About", icon: <Triangle size={12} /> },
 ];
 /** Which section each saved setting's control is in (ui.nextSettings()'s names), for the changed dots. */
 const SETTING_SECTION: Record<string, Tab> = {
@@ -90,14 +92,26 @@ export function Settings() {
 	const ui = KW.ui!;
 	const options = useStore((s) => s.options);
 	const suspended = useStore((s) => s.suspended);
+	const policySnap = usePolicySnapshot();
+	const activeSection = useSection("settings");
 	void options; // re-render (the dots, the Reboot label) when an option changes
 	const changed = ui.optionsChanged();
 	const dirty = changed ? changedSections() : new Set<Tab>();
-	const sections = SECTIONS.map((s) => (dirty.has(s.id) ? { ...s, changed: true } : s));
-	const names = SECTIONS.filter((s) => dirty.has(s.id)).map((s) => s.name).join(", ");
+
+	const policySections = buildPolicySections(policySnap.policies);
+
+	const sections = [
+		...policySections,
+		...SYSTEM_SECTIONS.map((s) => (dirty.has(s.id) ? { ...s, changed: true } : s)),
+	];
+	const names = SYSTEM_SECTIONS.filter((s) => dirty.has(s.id)).map((s) => s.name).join(", ");
+	const onPolicySection = activeSection.startsWith("policy:");
+
 	return (
 		<AppShell app="settings" label="Settings" sections={sections}
-			render={(id) => id === "boot" ? <MachineOptions />
+			render={(id) => id === "policy:new" ? (activeSection === id && <NewPolicyPane onCreated={(pid) => selectSection(`policy:${pid}`)} />)
+				: id.startsWith("policy:") ? (activeSection === id && <PolicyPane policyId={id.slice("policy:".length)} />)
+				: id === "boot" ? <MachineOptions />
 				: id === "distro" ? <DistroOptions />
 				: id === "storage" ? <Storage />
 				: id === "network" ? <Network />
@@ -110,14 +124,16 @@ export function Settings() {
 				: id === "keys" ? <KeysHelp />
 				: <AboutInfo />}
 			footer={<>
-				<p className={`mr-auto min-w-0 truncate text-[12px] max-sm:basis-full ${changed ? "text-warn" : "text-faint"}`} title={changed && names ? `Changed: ${names}` : undefined}>
-					{changed ? `Changed${names ? `: ${names}` : ""}. Applies when you reboot` : "Options apply when you reboot"}
+				<p className={`mr-auto min-w-0 truncate text-[12px] max-sm:basis-full ${!onPolicySection && changed ? "text-warn" : "text-faint"}`} title={!onPolicySection && changed && names ? `Changed: ${names}` : undefined}>
+					{onPolicySection
+						? "Live OS policies (/etc/policy/*.prompt) sync two-way with Linux in 0 ms · zero reboot needed"
+						: changed ? `Changed${names ? `: ${names}` : ""}. Applies when you reboot` : "Options apply when you reboot"}
 				</p>
 				{suspended
-					? <button id="resume-settings" type="button" className="btn btn-sm max-sm:flex-1" onClick={() => ui.resume()}>Resume</button>
-					: <button id="suspend" type="button" className="btn btn-sm max-sm:flex-1" title="Save the running system in this browser and stop it; Resume, or the next load, resumes it"
+					? <button id="resume-settings" hidden={onPolicySection} type="button" className="btn btn-sm max-sm:flex-1" onClick={() => ui.resume()}>Resume</button>
+					: <button id="suspend" hidden={onPolicySection} type="button" className="btn btn-sm max-sm:flex-1" title="Save the running system in this browser and stop it; Resume, or the next load, resumes it"
 						onClick={() => ui.suspend()}>Suspend</button>}
-				<button id="reboot" type="button" className={`btn btn-sm max-sm:flex-1 ${changed ? "btn-primary" : ""}`} onClick={() => ui.reboot()}>{changed ? "Reboot to apply" : "Reboot"}</button>
+				<button id="reboot" hidden={onPolicySection} type="button" className={`btn btn-sm max-sm:flex-1 ${changed ? "btn-primary" : ""}`} onClick={() => ui.reboot()}>{changed ? "Reboot to apply" : "Reboot"}</button>
 			</>}
 		/>
 	);

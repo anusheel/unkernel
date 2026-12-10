@@ -25,7 +25,7 @@ export const OWN_THEME = "unkernel";
 export const DEFAULT_THEME = ((): string => {
 	const ua = navigator.userAgent;
 	if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ios";
-	return /Android/.test(ua) ? "android" : "kde";
+	return /Android/.test(ua) ? "android" : OWN_THEME;
 })();
 
 export const THEMES: ThemeInfo[] = [
@@ -68,7 +68,8 @@ async function show(id: string): Promise<boolean> {
 
 /** The theme this load starts with: ?desktop=, else the preference. Resolves once it is shown (or failed to load). */
 export async function initTheme(): Promise<boolean> {
-	const asked = new URLSearchParams(location.search).get("desktop");
+	const raw = new URLSearchParams(location.search).get("desktop");
+	const asked = raw && raw !== "0" && raw !== "1" ? raw : null;
 	const ok = await show(known(asked ?? store("desktop-theme")));
 	// The default did not load: the page's own, which needs no fetch.
 	return ok || show(OWN_THEME);

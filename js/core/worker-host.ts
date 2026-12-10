@@ -14,6 +14,7 @@
 // web/worker.ts).
 
 import { isDiskSpec, isNetSpec, startTailscale, type DiskSpec, type DiskState, type NetSpec, type SkippedDisk } from "./devices.ts";
+import type { NetPolicy } from "./net-policy.ts";
 import type { TailscaleClient } from "./tailscale/client.ts";
 import { distroSpecOf, readOnlySpec, type DistroInfo } from "./distro.ts";
 import type { DisplayFrame, DisplayMode, DisplayOption, DisplaySize } from "./display.ts";
@@ -185,6 +186,8 @@ export interface WorkerKernelOptions {
 	soundRing?: SharedArrayBuffer;
 	/** virtio-gpu 3D: the renderer side here (gl-gpu.ts), serving the worker's "gpu" requests. */
 	gpu?: GpuRenderer;
+	/** Outbound guest network policy evaluated on the owner thread ("net-policy" -> "net-policy-verdict"). */
+	netPolicy?: NetPolicy;
 }
 
 /**
@@ -278,6 +281,7 @@ export class WorkerKernel implements KernelHandle {
 	#profiles = new Map<number, (r: ProfileReport | undefined) => void>();
 	#nextProfile = 1;
 	#profile: ProfileReport | undefined;
+	#netPolicy: NetPolicy | undefined;
 	/**
 	 * Snapshots asked of the worker, by id. With a commit: the snapshot the
 	 * worker holds the kernel for ("snapshot-held"), the commit's signal, and
@@ -304,6 +308,7 @@ export class WorkerKernel implements KernelHandle {
 		this.#displaySize = JSON.stringify(displayNow(opts.display, opts.log));
 		this.#onDisplay = opts.onDisplay;
 		this.#onInput = opts.onInput;
+		this.#netPolicy = opts.netPolicy;
 		const post = (m: ToWorker, transfer?: ArrayBuffer[]) => { if (!this.#result) endpoint.post(m, transfer); };
 		if (opts.shared) this.#shared = new SharedOwner(opts.shared, post);
 		if (opts.console) {
@@ -609,6 +614,19 @@ export class WorkerKernel implements KernelHandle {
 			this.#profiles.get(m.id)?.(m.report);
 			this.#profiles.delete(m.id);
 			break;
+		case "net-policy": {
+			const id = m.id;
+			const fn = this.#netPolicy;
+			if (!fn) {
+				if (!this.#result) this.#endpoint.post({ t: "net-policy-verdict", id, verdict: true });
+				break;
+			}
+			void Promise.resolve().then(() => fn(m.info)).then(
+				(verdict) => { if (!this.#result) this.#endpoint.post({ t: "net-policy-verdict", id, verdict }); },
+				() => { if (!this.#result) this.#endpoint.post({ t: "net-policy-verdict", id, verdict: false }); },
+			);
+			break;
+		}
 		case "exit":
 			this.#setStats(m.stats);
 			this.#disks = m.disks;
@@ -1265,7 +1283,7 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 	const vm = new WorkerKernel(endpoint, {
 		onOutput: opts.onOutput, onProgress: progress, log, onDiskError: opts.onDiskError,
 		display: opts.display ?? (opts.gpu ? true : undefined), onDisplay: opts.onDisplay, onInput: opts.onInput, sound: opts.sound, soundRing, soundIn: opts.soundIn, soundInRing, camera: opts.camera, cameraFrames, cameraStore, cameraChunks, vsock: opts.vsock ?? true, shm: opts.shm, serial: opts.serial, bluetooth: opts.bluetooth, usb: opts.usb, shared,
-		console: consoleRing, gpu,
+		console: consoleRing, gpu, netPolicy: opts.netPolicy,
 	});
 	// A snapshot's host file systems are served here again before the worker resumes the kernel.
 	let vsockKeep: string[] | undefined;
@@ -1313,6 +1331,7 @@ export async function createKernelInWorker(platform: Platform, opts: CreateKerne
 		}
 		spec = {
 			kernel, initrd, disks, distro, net, netTunnel: tailscale?.tunnelConfig(),
+			...(opts.netPolicy ? { netPolicy: true } : {}),
 			...(typeof kernel === "string" ? { kernelFetch: kernelFetchOf(opts) } : {}),
 			cmdline: opts.cmdline,
 			memoryMiB: opts.memoryMiB ?? platform.defaultMemoryMiB?.() ?? 2048,

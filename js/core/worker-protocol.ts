@@ -12,6 +12,7 @@
 // existing ones.
 
 import type { DiskSpec, DiskState, NetSpec, SkippedDisk } from "./devices.ts";
+import type { NetPolicyInfo, NetPolicyVerdict } from "./net-policy.ts";
 import type { NetTunnelConfig } from "./net-tunnel.ts";
 import type { DistroInfo } from "./distro.ts";
 import type { DisplayMode, DisplaySize } from "./display.ts";
@@ -62,6 +63,8 @@ export interface WorkerBootSpec {
 	/** The distro image as a read-only disk spec (CreateKernelOptions.distro), the first disk. */
 	distro?: DiskSpec;
 	net?: NetSpec;
+	/** Ask the owner's `netPolicy` callback ("net-policy" -> "net-policy-verdict") before connecting guest TCP/UDP flows. */
+	netPolicy?: boolean;
 	/**
 	 * The net spec's `tailscale` runs on the owner (it is not in `net`): the
 	 * worker's NetStack gets a RemoteTunnel (net-tunnel.ts) configured with
@@ -235,7 +238,9 @@ export type ToWorker =
 	/** The owner's hold decision for snapshot `id` (after a successful commit): stop at the snapshot, or go on. */
 	| { t: "snapshot-release"; id: number; stop: boolean }
 	/** The profile so far (KernelHandle.profile()); answered by "profile-result" with the same id. */
-	| { t: "profile"; id: number };
+	| { t: "profile"; id: number }
+	/** Verdict from the owner's `netPolicy` callback for guest connection `id`. */
+	| { t: "net-policy-verdict"; id: number; verdict: NetPolicyVerdict };
 
 /** Worker -> owner. Output, log and progress keep their order relative to "started" and "exit". */
 export type FromWorker =
@@ -339,6 +344,8 @@ export type FromWorker =
 	| { t: "snapshot-result"; id: number; ok: false; error: string; commitFailed?: boolean; timedOut?: boolean }
 	/** The answer to "profile" (undefined: no profile option, or the kernel had none). */
 	| { t: "profile-result"; id: number; report?: ProfileReport }
+	/** Ask the owner's `netPolicy` callback for a guest TCP/UDP connection verdict. */
+	| { t: "net-policy"; id: number; info: NetPolicyInfo }
 	/** Sent after every save in flight has settled, so the worker can be ended at once; with the profile option, its last report. */
 	| { t: "exit"; result: WorkerExit; stats: InstanceStats; disks: DiskState[]; profile?: ProfileReport };
 

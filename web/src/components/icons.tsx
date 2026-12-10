@@ -152,6 +152,10 @@ export const ExternalIcon = ({ size = 14, ...p }: P) => <Icon size={size} {...p}
 export const SearchIcon = ({ size = 14, className }: P) => (
 	<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true" className={className}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
 );
+export const MoonIcon = ({ size = 14, ...p }: P) => <Icon size={size} {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" /></Icon>;
+export const BellIcon = ({ size = 14, ...p }: P) => <Icon size={size} {...p}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" /></Icon>;
+export const ShieldIcon = ({ size = 14, ...p }: P) => <Icon size={size} {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /></Icon>;
+export const LockIcon = ({ size = 13, ...p }: P) => <Icon size={size} {...p}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Icon>;
 
 // The Display window's controls (Display.tsx Pad), 14 px.
 /** Full screen: corners out, or in while it is on. */

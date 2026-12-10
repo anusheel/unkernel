@@ -102,3 +102,5 @@ export { DistroDisk, probeDistro } from "./distro.ts";
 export type { DistroIndex, DistroIndexEntry, DistroInfo, DistroSource } from "./distro.ts";
 export { DEVICE_SPEC_VERSION, isDiskSpec, isNetSpec } from "./devices.ts";
 export type { DataDiskSpec, DiskSpec, DiskState, FileDiskSpec, HttpDiskSpec, NetBackendSpec, NetSpec, SkippedDisk, TailscaleSpec } from "./devices.ts";
+export { PolicyEngine, cleanReason, createPolicyCommands, evaluatePolicyHeuristic, resolveGuestPath, sanitizePolicySlug } from "./policy.ts";
+export type { PolicyDecision, PolicyEngineSnapshot, PolicyEvalRequest, PolicyEvalResult, PolicyEvaluator, PolicyMode, PolicySetting, PolicySubject, SpotlightHit } from "./policy.ts";
